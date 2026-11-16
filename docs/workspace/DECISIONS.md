@@ -1,6 +1,19 @@
 # Decisiones del espacio de trabajo
 
-## D-022 — Implementación de extracción de contexto web, capturas y visor de activos (7 de noviembre de 2026)
+## D-024 — Corrección de generación de vídeo en Poe API y optimización visual de Product Context (15 de noviembre de 2026)
+
+1. Corrección de Poe API Vídeo (HTTP 400 - videos_api):
+   - Causa raíz: Poe API rechazaba las peticiones a bots de vídeo (`gemini-omni-1.1-flash`) con el error `videos_api API Bots do not support extra_body fields: parameters` debido a que se enviaba un diccionario anidado `parameters: { aspect_ratio, resolution, task }`.
+   - Solución: En `backend/services/poeService.js`, se refactorizó `buildVideoPayload` y `generateVideo` para eliminar el wrapper `parameters` y enviar los parámetros directamente en la raíz de la petición (`aspect_ratio`, `resolution`, `task`), alineado con el protocolo de chat completions para vídeo de Poe.
+   - Verificación: Se añadió aserción explícita en `backend/tests/poe_pilot.test.js` confirmando que `payload.parameters === undefined`. Los 155 tests del backend pasan exitosamente.
+
+2. Optimización visual de Product Context en el sidebar:
+   - Se aumentó el ancho del sidebar lateral de 300px a 320px y se optimizó su padding a `20px 16px`, ganando 46px útiles de anchura efectiva.
+   - Se rediseñó el área de texto `.product-context-textarea`: se amplió su altura mínima de 140px a 190px (y máxima a 380px), eliminando el corte horizontal del texto guía de ejemplo y las barras de scroll prematuras.
+   - Se afinaron las dimensiones del botón `⚡ Analizar mi negocio` (36px de alto, 100% ancho) y los campos de producto, industria, web y hashtags para una visualización holgada y sin truncamiento.
+   - Sincronización completa entre ambos espacios de trabajo y servidor backend en ejecución en http://localhost:3001.
+
+## D-023 — Corrección de creación automática de contenido agro y sincronización de rutas (12 de noviembre de 2026)
 
 Se ejecuta el plan [PLAN_BUSINESS_CONTEXT.md](PLAN_BUSINESS_CONTEXT.md) completando las tareas BIZ-IMPORT-001 y ASSET-PREVIEW-001:
 1. Navegación y captura controlada: Se instaló `playwright` (Chromium v1254) en el backend y se implementó `websiteCaptureService.js` con soporte para capturas de escritorio (1440×900) y móvil responsive (390×844), extracción de texto visible hasta 30.000 caracteres, metadatos y JSON-LD.

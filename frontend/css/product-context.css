@@ -131,15 +131,15 @@
 .biz-analyze-btn {
   box-sizing: border-box;
   width: 100%;
-  margin: 4px 0 8px 0;
-  height: 34px;
-  background: linear-gradient(135deg, rgba(0, 243, 255, 0.12), rgba(112, 0, 255, 0.22));
+  margin: 6px 0 10px 0;
+  height: 36px;
+  background: linear-gradient(135deg, rgba(0, 243, 255, 0.15), rgba(112, 0, 255, 0.25));
   border: 1px solid var(--accent);
   color: #fff;
   border-radius: 6px;
   cursor: pointer;
   font-family: 'JetBrains Mono', monospace;
-  font-size: 0.65rem;
+  font-size: 0.68rem;
   font-weight: 700;
   letter-spacing: 1.5px;
   text-transform: uppercase;
@@ -286,19 +286,19 @@
 
 .product-context-textarea {
   scrollbar-width: thin;
-  scrollbar-color: rgba(0, 243, 255, 0.25) rgba(0, 0, 0, 0.2);
+  scrollbar-color: rgba(0, 243, 255, 0.3) rgba(0, 0, 0, 0.2);
   box-sizing: border-box;
   width: 100%;
-  min-height: 140px;
-  max-height: 280px;
-  background: rgba(0, 0, 0, 0.4);
+  min-height: 190px;
+  max-height: 380px;
+  background: rgba(0, 0, 0, 0.45);
   border: 1px solid var(--border);
   border-radius: 0 0 8px 8px;
   color: #e0e0e0;
   font-family: 'Outfit', sans-serif;
-  font-size: 0.8rem;
-  line-height: 1.6;
-  padding: 10px 12px;
+  font-size: 0.82rem;
+  line-height: 1.55;
+  padding: 12px;
   resize: vertical;
   outline: none;
   transition: all 0.3s ease;

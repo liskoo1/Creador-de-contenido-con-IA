@@ -432,6 +432,7 @@ describe('POE-001: Piloto de Contrato y Validación de Poe API', () => {
       assert.equal(payload.aspect_ratio, '9:16');
       assert.equal(payload.resolution, '720p');
       assert.equal(payload.task, 'text_to_video');
+      assert.strictEqual(payload.parameters, undefined, 'No debe incluir objeto parameters porque videos_api de Poe lo rechaza');
     });
 
     test('f) _resolveReferenceImageUrl convierte rutas locales y objetos a Data URI base64 sin enviar paths locales a Poe', () => {

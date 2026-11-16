@@ -502,12 +502,7 @@ class PoeService {
       stream: false,
       aspect_ratio: aspectRatio,
       resolution: resolution,
-      task: task,
-      parameters: {
-        aspect_ratio: aspectRatio,
-        resolution: resolution,
-        task: task
-      }
+      task: task
     };
   }
 
@@ -700,28 +695,14 @@ class PoeService {
     }
 
     try {
-      const userContent = [];
-      userContent.push({ type: 'text', text: prompt.trim() });
       const resolvedRef = this._resolveReferenceImageUrl(referenceImage);
-      if (resolvedRef) {
-        userContent.push({
-          type: 'image_url',
-          image_url: { url: resolvedRef }
-        });
-      }
-
-      const payload = {
+      const payload = this.buildVideoPayload(prompt, {
         model,
-        messages: [
-          { role: 'user', content: userContent.length === 1 ? userContent[0].text : userContent }
-        ],
-        stream: false,
-        parameters: {
-          aspect_ratio: aspectRatio,
-          resolution: resolution,
-          task: task
-        }
-      };
+        aspectRatio,
+        resolution,
+        task,
+        referenceImage: resolvedRef
+      });
 
       const res = await fetch(`${this.apiBase}/v1/chat/completions`, {
         method: 'POST',
