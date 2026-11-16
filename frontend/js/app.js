@@ -724,6 +724,12 @@ function restoreArchiveToMain(id) {
 
 function _archiveMediaUrl(src) {
     if (!src || typeof src !== 'string') return '';
+    // Si contiene /output/, resolver siempre contra localhost:3001 para independizar la
+    // visualización y recarga local de túneles ngrok temporales o caídos
+    if (src.includes('/output/')) {
+        const match = src.match(/\/output\/.*$/);
+        if (match) return `http://localhost:3001${match[0]}`;
+    }
     if (src.startsWith('http')) return src;
     return `http://localhost:3001${src.startsWith('/') ? '' : '/'}${src}`;
 }
@@ -1242,7 +1248,7 @@ function displayResults(data) {
         const videoWrap = document.createElement('div');
         videoWrap.style.cssText = 'position:relative; width:100%; height:100%; display:flex; align-items:center; justify-content:center; flex-direction:column; gap:12px;';
 
-        const videoSrc = data.video.url.startsWith('http') ? data.video.url : `http://localhost:3001${data.video.url}`;
+        const videoSrc = _archiveMediaUrl(data.video.url);
         const video = document.createElement('video');
         video.src = videoSrc;
         video.controls = true;
@@ -1286,7 +1292,7 @@ function displayResults(data) {
             thumbsRow.appendChild(wrap);
         };
 
-        const normalize = (u) => (!u ? '' : (u.startsWith('http') ? u : `http://localhost:3001${u.startsWith('/') ? '' : '/'}${u}`));
+        const normalize = (u) => _archiveMediaUrl(u);
         const isVid = (u) => /\.(mp4|webm|mov)($|\?)/i.test(u || '');
         let thumbCount = 0;
 
@@ -1333,7 +1339,7 @@ function displayResults(data) {
         carouselWrap.style.cssText = 'position:relative; width:100%; height:100%; display:flex; align-items:center; justify-content:center;';
 
         const imgEl = document.createElement('img');
-        imgEl.src = data.visuals[0].startsWith('http') ? data.visuals[0] : `http://localhost:3001${data.visuals[0]}`;
+        imgEl.src = _archiveMediaUrl(data.visuals[0]);
         imgEl.style.cssText = 'max-height:90%; max-width:100%; object-fit:contain; border-radius:10px;';
 
         const counter = document.createElement('div');
@@ -1343,7 +1349,7 @@ function displayResults(data) {
         const updateSlide = (idx) => {
             currentSlide = (idx + data.visuals.length) % data.visuals.length;
             const src = data.visuals[currentSlide];
-            imgEl.src = src.startsWith('http') ? src : `http://localhost:3001${src}`;
+            imgEl.src = _archiveMediaUrl(src);
             counter.textContent = `${currentSlide + 1} / ${data.visuals.length}`;
         };
 
@@ -1372,14 +1378,14 @@ function displayResults(data) {
         wrap.style.cssText = 'position:relative; height:100%; display:flex; align-items:center; justify-content:center;';
 
         const img = document.createElement('img');
-        img.src = src.startsWith('http') ? src : `http://localhost:3001${src}`;
+        img.src = _archiveMediaUrl(src);
         img.style.cssText = 'max-height:100%; max-width:100%; object-fit:contain;';
 
         const editBtn = document.createElement('button');
         editBtn.className = 'mini-suggest';
         editBtn.innerHTML = '✏️ EDITAR CON IA';
         editBtn.style.cssText = 'position:absolute; top:15px; right:15px; background:rgba(0,0,0,0.7); backdrop-filter:blur(10px); border-color:var(--accent); color:var(--accent);';
-        editBtn.onclick = () => prepareImageEdit(src.startsWith('http') ? src : `http://localhost:3001${src}`);
+        editBtn.onclick = () => prepareImageEdit(_archiveMediaUrl(src));
 
         wrap.appendChild(img);
         wrap.appendChild(editBtn);

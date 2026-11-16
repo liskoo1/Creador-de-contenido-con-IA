@@ -1,5 +1,20 @@
 # Decisiones del espacio de trabajo
 
+## D-025 — Independencia de medios locales frente a dominios ngrok temporales en Swarm Archive (16 de noviembre de 2026)
+
+1. Causa raíz del problema reportado:
+   - Los posts generados con Poe guardaban URLs absolutas con el dominio ngrok temporal configurado en `SERVER_URL` (`https://*.ngrok-free.app/output/poe/...`), mientras que Gemini guardaba `http://localhost:3001/output/...`.
+   - Al reiniciar ngrok, expirar el túnel o renderizarse en etiquetas `<img>` (donde la página de advertencia de la capa gratuita de ngrok bloquea la entrega directa de imágenes), las miniaturas del Swarm Archive no se visualizaban y el botón `RE-CARGAR` tampoco podía mostrarlas en el visor principal.
+
+2. Solución integral en backend y frontend:
+   - `backend/services/poeService.js`: `serverUrl` ahora prioriza siempre `LOCAL_SERVER_URL` o `http://localhost:${PORT || 3001}` en lugar de `process.env.SERVER_URL`. Los archivos locales descargados en `backend/output/poe` se exponen persistentemente en localhost.
+   - `backend/services/postService.js`: Se incorporó saneamiento automático en `getAll()` y `save()`. Cualquier URL histórica o entrante en `/output/` con dominios ngrok se normaliza de inmediato a `http://localhost:3001/output/...`, saneando `posts.json` de forma transparente.
+   - `frontend/js/app.js`: Se actualizó `_archiveMediaUrl(src)` y todas las llamadas de renderizado (`displayResults`, carrusel, vídeos y botón de edición) para resolver cualquier ruta que contenga `/output/` directamente contra `http://localhost:3001`.
+   - `backend/services/publishingService.js`: Mantiene intacta la conversión dinámica a la URL pública (`SERVER_URL`) solo en el instante de publicar hacia la API de Instagram o Facebook mediante `toPublicUrl()`.
+
+3. Verificación:
+   - 157/157 tests superados (incluyendo nuevas pruebas en `poe_pilot.test.js` y `ops.test.js` para validar la prioridad de localhost y el saneamiento de `posts.json`).
+
 ## D-024 — Corrección de generación de vídeo en Poe API y optimización visual de Product Context (15 de noviembre de 2026)
 
 1. Corrección de Poe API Vídeo (HTTP 400 - videos_api):

@@ -16,15 +16,44 @@ class PostService {
     if (!fs.existsSync(POSTS_PATH)) fs.writeFileSync(POSTS_PATH, JSON.stringify([], null, 2));
   }
 
+  _sanitizeMediaUrl(url, localBase) {
+    if (!url || typeof url !== 'string') return url;
+    if (url.includes('/output/')) {
+      const pathname = url.slice(url.indexOf('/output/'));
+      return `${localBase}${pathname}`;
+    }
+    return url;
+  }
+
   getAll() {
     try {
       const data = fs.readFileSync(POSTS_PATH, 'utf8');
       const posts = JSON.parse(data);
       let mutated = false;
+      const localBase = `http://localhost:${process.env.PORT || 3001}`;
       for (const p of posts) {
         if (!p.approvalToken) {
           p.approvalToken = crypto.randomUUID();
           mutated = true;
+        }
+        if (Array.isArray(p.visuals)) {
+          const original = JSON.stringify(p.visuals);
+          p.visuals = p.visuals.map(v => this._sanitizeMediaUrl(v, localBase));
+          if (JSON.stringify(p.visuals) !== original) mutated = true;
+        }
+        if (p.video && typeof p.video.url === 'string') {
+          const sanitized = this._sanitizeMediaUrl(p.video.url, localBase);
+          if (sanitized !== p.video.url) {
+            p.video.url = sanitized;
+            mutated = true;
+          }
+        }
+        if (p.video && typeof p.video.thumbnail === 'string') {
+          const sanitized = this._sanitizeMediaUrl(p.video.thumbnail, localBase);
+          if (sanitized !== p.video.thumbnail) {
+            p.video.thumbnail = sanitized;
+            mutated = true;
+          }
         }
       }
       if (mutated) {
@@ -38,10 +67,22 @@ class PostService {
 
   save(post) {
     const posts = this.getAll();
+    const localBase = `http://localhost:${process.env.PORT || 3001}`;
+    const sanitizedPost = { ...post };
+    if (Array.isArray(sanitizedPost.visuals)) {
+      sanitizedPost.visuals = sanitizedPost.visuals.map(v => this._sanitizeMediaUrl(v, localBase));
+    }
+    if (sanitizedPost.video && typeof sanitizedPost.video.url === 'string') {
+      sanitizedPost.video = {
+        ...sanitizedPost.video,
+        url: this._sanitizeMediaUrl(sanitizedPost.video.url, localBase),
+        ...(sanitizedPost.video.thumbnail ? { thumbnail: this._sanitizeMediaUrl(sanitizedPost.video.thumbnail, localBase) } : {})
+      };
+    }
     const newPost = {
       id: Date.now().toString(),
       timestamp: new Date().toISOString(),
-      ...post,
+      ...sanitizedPost,
       approvalToken: (post && post.approvalToken) || crypto.randomUUID()
     };
     posts.unshift(newPost);

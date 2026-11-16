@@ -457,5 +457,16 @@ describe('POE-001: Piloto de Contrato y Validación de Poe API', () => {
         if (fs.existsSync(tmpImg)) fs.unlinkSync(tmpImg);
       }
     });
+
+    test('g) serverUrl prioriza localhost sobre SERVER_URL para evitar almacenar URLs temporales de ngrok', () => {
+      const prev = process.env.SERVER_URL;
+      try {
+        process.env.SERVER_URL = 'https://temp-tunnel-123.ngrok-free.app';
+        const client = new PoeService();
+        assert.ok(client.serverUrl.startsWith('http://localhost:'), `Debe usar localhost y no ngrok: ${client.serverUrl}`);
+      } finally {
+        process.env.SERVER_URL = prev;
+      }
+    });
   });
 });

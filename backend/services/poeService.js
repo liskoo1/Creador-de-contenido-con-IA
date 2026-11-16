@@ -37,7 +37,8 @@ class PoeService {
     this.defaultImageModel = options.defaultImageModel || DEFAULT_IMAGE_MODEL;
     this.defaultVideoModel = options.defaultVideoModel || DEFAULT_VIDEO_MODEL;
     this.outputDir = options.outputDir || OUTPUT_POE_DIR;
-    this.serverUrl = (process.env.SERVER_URL || 'http://localhost:3001').replace(/\/+$/, '');
+    const localPort = process.env.PORT || 3001;
+    this.serverUrl = (options.serverUrl || process.env.LOCAL_SERVER_URL || `http://localhost:${localPort}`).replace(/\/+$/, '');
     this.allowLocalHosts = Boolean(options.allowLocalHosts || process.env.POE_ALLOW_LOCAL_HOSTS === 'true' || process.env.NODE_ENV === 'test');
   }
 

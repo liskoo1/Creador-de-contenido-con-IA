@@ -62,6 +62,24 @@ describe('OPS-001: Seguridad de Webhooks, Endurecimiento y Coherencia Horaria', 
       assert.equal(created.approvalToken, customToken, 'Debe preservar el approvalToken proporcionado');
     });
 
+    test('save(post) y getAll() sanean URLs de ngrok temporales en /output/ hacia localhost', () => {
+      const ngrokUrl = 'https://e7c9-5-134-118-222.ngrok-free.app/output/poe/poe_123.png';
+      const created = postService.save({
+        briefing: 'Test ngrok sanitization',
+        visuals: [ngrokUrl],
+        video: { url: 'https://other-ngrok.ngrok-free.app/output/video_123.mp4', thumbnail: ngrokUrl }
+      });
+
+      assert.equal(created.visuals[0], 'http://localhost:3001/output/poe/poe_123.png');
+      assert.equal(created.video.url, 'http://localhost:3001/output/video_123.mp4');
+      assert.equal(created.video.thumbnail, 'http://localhost:3001/output/poe/poe_123.png');
+
+      const all = postService.getAll();
+      const found = all.find(p => p.id === created.id);
+      assert.ok(found);
+      assert.equal(found.visuals[0], 'http://localhost:3001/output/poe/poe_123.png');
+    });
+
     test('approvalGateway.sendApprovalEmail incluye ?token=... en enlaces de aprobación y rechazo', async () => {
       let sentMail = null;
       const originalGetTransporter = approvalGateway._getTransporter;
