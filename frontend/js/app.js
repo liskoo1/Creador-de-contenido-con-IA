@@ -724,14 +724,22 @@ function restoreArchiveToMain(id) {
 
 function _archiveMediaUrl(src) {
     if (!src || typeof src !== 'string') return '';
-    // Si contiene /output/, resolver siempre contra localhost:3001 para independizar la
-    // visualización y recarga local de túneles ngrok temporales o caídos
-    if (src.includes('/output/')) {
-        const match = src.match(/\/output\/.*$/);
-        if (match) return `http://localhost:3001${match[0]}`;
+    const clean = src.trim();
+    const getBase = () => {
+        if (typeof window !== 'undefined' && window.location && window.location.origin &&
+            !window.location.origin.startsWith('file') && window.location.origin !== 'null') {
+            return window.location.origin;
+        }
+        return 'http://localhost:3001';
+    };
+
+    // Si contiene /output/, extraer la ruta relativa para independizar de túneles caídos o remotos
+    if (clean.includes('/output/')) {
+        const match = clean.match(/\/output\/.*$/);
+        if (match) return `${getBase()}${match[0]}`;
     }
-    if (src.startsWith('http')) return src;
-    return `http://localhost:3001${src.startsWith('/') ? '' : '/'}${src}`;
+    if (clean.startsWith('http://') || clean.startsWith('https://')) return clean;
+    return `${getBase()}${clean.startsWith('/') ? '' : '/'}${clean}`;
 }
 
 function _isVideoMediaUrl(src) {

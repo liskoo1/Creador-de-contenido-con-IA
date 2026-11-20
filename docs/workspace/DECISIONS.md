@@ -1,5 +1,21 @@
 # Decisiones del espacio de trabajo
 
+## D-026 — Corrección de videos_api en Poe API y resiliencia dinámica de URLs en Swarm Archive (20 de noviembre de 2026)
+
+1. Corrección de Poe API Vídeo (HTTP 400 - videos_api):
+   - Causa raíz: Poe API rechazaba las peticiones al endpoint `/v1/chat/completions` de bots de vídeo (`gemini-omni-1.1-flash`) con el error `videos_api API Bots do not support extra_body fields: aspect_ratio, resolution, task`. El endpoint de Poe traduce cualquier campo en la raíz no perteneciente al estándar de OpenAI Chat Completions a `extra_body`, y el bot `gemini-omni-1.1-flash` de Poe rechaza explícitamente cualquier campo `extra_body`.
+   - Solución: En `backend/services/poeService.js`, `buildVideoPayload` se ajustó para enviar exclusivamente el payload estándar de chat (`model`, `messages`, `stream: false`), sin `aspect_ratio`, `resolution` o `task` en el cuerpo. La relación de aspecto se infiere de forma automática mediante la imagen de referencia adjunta (`referenceImage`), de acuerdo a la documentación oficial del bot en Poe.
+   - Verificación: Se actualizó `backend/tests/poe_pilot.test.js` para comprobar que `aspect_ratio`, `resolution`, `task` y `parameters` son estrictamente `undefined`.
+
+2. Resiliencia dinámica de visualización de medios y publicación:
+   - En `frontend/js/app.js`: `_archiveMediaUrl(src)` ahora resuelve dinámicamente cualquier ruta `/output/` contra `window.location.origin` (o `http://localhost:3001` si se abre desde archivo). Esto elimina tanto fallos por túneles caídos de ngrok como bloqueos de Mixed Content cuando la interfaz se carga sobre HTTPS.
+   - En `frontend/index.html`: Se añadió versionado de script (`app.js?v=20261120`) para invalidar cachés estancadas del navegador cliente.
+   - En `backend/services/publishingService.js`: La función `toPublicUrl(p)` detecta rutas `/output/` y las asocia dinámicamente a la URL pública activa del servidor (`serverUrl`), permitiendo que publicaciones históricas generadas en localhost o con túneles antiguos se publiquen sin problemas en Instagram y Facebook.
+
+3. Verificación integral:
+   - 157/157 tests unitarios y de integración superados en el backend.
+
+
 ## D-025 — Independencia de medios locales frente a dominios ngrok temporales en Swarm Archive (16 de noviembre de 2026)
 
 1. Causa raíz del problema reportado:

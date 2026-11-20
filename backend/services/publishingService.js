@@ -132,6 +132,10 @@ class PublishingService {
 
     const toPublicUrl = (p) => {
       if (!p || typeof p !== 'string') return '';
+      if (p.includes('/output/')) {
+        const pathname = p.slice(p.indexOf('/output/'));
+        return `${serverUrl}${pathname}`;
+      }
       if (p.startsWith('http') && !p.startsWith('http://localhost')) {
         return p;
       }

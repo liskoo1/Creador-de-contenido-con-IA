@@ -500,10 +500,7 @@ class PoeService {
       messages: [
         { role: 'user', content: userContent.length === 1 ? userContent[0].text : userContent }
       ],
-      stream: false,
-      aspect_ratio: aspectRatio,
-      resolution: resolution,
-      task: task
+      stream: false
     };
   }
 

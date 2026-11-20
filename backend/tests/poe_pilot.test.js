@@ -420,7 +420,7 @@ describe('POE-001: Piloto de Contrato y Validación de Poe API', () => {
       assert.match(vidRes.error, /POE_API_KEY no configurada/);
     });
 
-    test('e) buildVideoPayload incluye parámetros de tarea, aspect_ratio y resolution reales', () => {
+    test('e) buildVideoPayload genera payload limpio sin campos extra_body rechazados por videos_api', () => {
       const client = new PoeService({ apiKey: 'test_key' });
       const payload = client.buildVideoPayload('Cosecha de tomate', {
         aspectRatio: '9:16',
@@ -429,10 +429,11 @@ describe('POE-001: Piloto de Contrato y Validación de Poe API', () => {
       });
 
       assert.equal(payload.model, 'gemini-omni-1.1-flash');
-      assert.equal(payload.aspect_ratio, '9:16');
-      assert.equal(payload.resolution, '720p');
-      assert.equal(payload.task, 'text_to_video');
-      assert.strictEqual(payload.parameters, undefined, 'No debe incluir objeto parameters porque videos_api de Poe lo rechaza');
+      assert.equal(payload.stream, false);
+      assert.strictEqual(payload.aspect_ratio, undefined, 'aspect_ratio no debe enviarse en body porque videos_api lo rechaza');
+      assert.strictEqual(payload.resolution, undefined, 'resolution no debe enviarse en body');
+      assert.strictEqual(payload.task, undefined, 'task no debe enviarse en body');
+      assert.strictEqual(payload.parameters, undefined, 'parameters no debe enviarse en body');
     });
 
     test('f) _resolveReferenceImageUrl convierte rutas locales y objetos a Data URI base64 sin enviar paths locales a Poe', () => {
