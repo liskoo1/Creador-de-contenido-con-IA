@@ -14,6 +14,7 @@ const productContextService = require('../services/productContextService');
 const instagramSkillsService = require('../services/instagramSkillsService');
 const contentMemoryService = require('../services/contentMemoryService');
 const experimentService = require('../services/experimentService');
+const mediaCleanupService = require('../services/mediaCleanupService');
 
 /**
  * Motor de Automatización del Auto-Pilot.
@@ -89,7 +90,7 @@ class Scheduler {
       await this.checkAndExecute();
     }, { timezone: "Europe/Madrid" });
 
-    // Cron de Insights: Cada 6 horas para sincronizar snapshots (24h, 72h, 7d, 14d)
+    // Cron de Insights: Cada 6 horas para sincronizar snapshots (12h stories, 24h, 72h, 7d, 14d)
     this.metricsSyncJob = cron.schedule('0 */6 * * *', async () => {
       try {
         await this.syncPublishedMetrics();
@@ -98,7 +99,21 @@ class Scheduler {
       }
     }, { timezone: "Europe/Madrid" });
 
-    console.log(`[Scheduler] Temporizadores activos (Mensual: día 1, Semanal: lunes 06:00, Diario: cada 30 min, Insights: cada 6h).`);
+    // Cron de Limpieza Diaria: Todos los días a las 04:00 (Europe/Madrid)
+    // Borra imágenes, audios y vídeos generados con más de 30 días (NUNCA métricas ni posts.json)
+    this.mediaCleanupJob = cron.schedule('0 4 * * *', () => {
+      try {
+        const res = mediaCleanupService.cleanupOldGeneratedMedia({ maxAgeDays: 30 });
+        if (res.deletedCount > 0 || res.errors > 0) {
+          const mb = (res.freedBytes / (1024 * 1024)).toFixed(2);
+          console.log(`[Scheduler] 🧹 Limpieza diaria de medios (>30d): ${res.deletedCount} archivo(s) eliminados (${mb} MB liberados), ${res.keptCount} recientes conservados, métricas intactas.`);
+        }
+      } catch (err) {
+        console.warn('[Scheduler] Error no fatal en cron de limpieza de medios:', err.message);
+      }
+    }, { timezone: "Europe/Madrid" });
+
+    console.log(`[Scheduler] Temporizadores activos (Mensual: día 1, Semanal: lunes 06:00, Diario: cada 30 min, Insights: cada 6h, Limpieza medios >30d: 04:00).`);
 
     // Al arrancar, comprobamos el estado inicial
     this.checkInitialState();

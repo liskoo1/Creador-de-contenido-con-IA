@@ -691,5 +691,47 @@ describe('GROWTH-LOOP: Bucle de Insights, Experimentos, Memoria, Precios con Del
         botStateService.updateScheduleEntry = origUpdateSched;
       }
     });
+
+    test('h) MediaCleanupService borra imágenes, audios y vídeos > 30 días sin tocar métricas (.json) ni recientes', () => {
+      const { MediaCleanupService } = require('../services/mediaCleanupService');
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'media-cleanup-test-'));
+      const now = new Date('2026-12-11T04:00:00.000Z');
+      const oldDate = new Date(now.getTime() - 35 * 24 * 60 * 60 * 1000);
+      const recentDate = new Date(now.getTime() - 10 * 24 * 60 * 60 * 1000);
+
+      const oldImg = path.join(tmpDir, 'old_img.png');
+      const oldVid = path.join(tmpDir, 'old_reel.mp4');
+      const oldAud = path.join(tmpDir, 'old_voice.mp3');
+      const recentImg = path.join(tmpDir, 'recent_img.jpg');
+      const metricsJson = path.join(tmpDir, 'posts.json');
+      const lockFile = path.join(tmpDir, '.paid-attempt.lock');
+
+      try {
+        for (const f of [oldImg, oldVid, oldAud, metricsJson, lockFile]) {
+          fs.writeFileSync(f, 'old-data');
+          fs.utimesSync(f, oldDate, oldDate);
+        }
+        fs.writeFileSync(recentImg, 'recent-data');
+        fs.utimesSync(recentImg, recentDate, recentDate);
+
+        const svc = new MediaCleanupService({ directories: [tmpDir], maxAgeDays: 30 });
+        const res = svc.cleanupOldGeneratedMedia({ now });
+
+        assert.equal(res.deletedCount, 3, 'Debe borrar los 3 medios > 30 días');
+        assert.equal(res.keptCount, 1, 'Debe conservar el medio reciente');
+        assert.equal(res.errors, 0);
+        assert.equal(fs.existsSync(oldImg), false);
+        assert.equal(fs.existsSync(oldVid), false);
+        assert.equal(fs.existsSync(oldAud), false);
+        assert.equal(fs.existsSync(recentImg), true, 'Medio reciente intacto');
+        assert.equal(fs.existsSync(metricsJson), true, 'posts.json (métricas) NUNCA debe borrarse');
+        assert.equal(fs.existsSync(lockFile), true, 'Archivos ocultos/candados NUNCA deben borrarse');
+      } finally {
+        for (const f of [oldImg, oldVid, oldAud, recentImg, metricsJson, lockFile]) {
+          if (fs.existsSync(f)) fs.unlinkSync(f);
+        }
+        if (fs.existsSync(tmpDir)) fs.rmdirSync(tmpDir);
+      }
+    });
   });
 });
