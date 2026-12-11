@@ -643,11 +643,10 @@ describe('GROWTH-LOOP: Bucle de Insights, Experimentos, Memoria, Precios con Del
       assert.match(promptBlock, /EXPLORACIÓN DE FÓRMULAS DE GANCHO/);
     });
 
-    test('g) _finalizeGeneratedPost publica directamente y envía email informativo sin pedir aprobación', async () => {
+    test('g) _finalizeGeneratedPost publica directamente usando resolvePublishJob real y envía email informativo sin pedir aprobación', async () => {
       const prevReq = process.env.REQUIRE_EMAIL_APPROVAL;
       const publishingService = require('../services/publishingService');
       const approvalGateway = require('../automation/approvalGateway');
-      const origBuild = publishingService.buildPublishJob;
       const origBridge = publishingService.publishViaBridge;
       const origNotify = approvalGateway.sendPublishedNotificationEmail;
       const origApprove = approvalGateway.sendApprovalEmail;
@@ -657,14 +656,18 @@ describe('GROWTH-LOOP: Bucle de Insights, Experimentos, Memoria, Precios con Del
       let approvalCalled = false;
       let notifyCalled = false;
       let schedStatus = null;
+      let bridgedJob = null;
 
       try {
         delete process.env.REQUIRE_EMAIL_APPROVAL;
-        publishingService.buildPublishJob = () => ({ path: '/output/test.png', type: 'image', options: {} });
-        publishingService.publishViaBridge = async () => ({
-          instagram: { success: true, postId: 'ig_auto_1' },
-          facebook: { success: true, postId: 'fb_auto_1' }
-        });
+        assert.equal(typeof publishingService.resolvePublishJob, 'function', 'publishingService.resolvePublishJob debe existir');
+        publishingService.publishViaBridge = async (mediaPath, type, captionOrExtra) => {
+          bridgedJob = { mediaPath, type, captionOrExtra };
+          return {
+            instagram: { success: true, postId: 'ig_auto_1' },
+            facebook: { success: true, postId: 'fb_auto_1' }
+          };
+        };
         approvalGateway.sendApprovalEmail = async () => { approvalCalled = true; };
         approvalGateway.sendPublishedNotificationEmail = async () => { notifyCalled = true; };
         postService.update = (id, updates) => ({ id, ...updates });
@@ -673,17 +676,18 @@ describe('GROWTH-LOOP: Bucle de Insights, Experimentos, Memoria, Precios con Del
         await scheduler._finalizeGeneratedPost(11, 0, {
           id: 'p_auto_1',
           contentType: 'carousel',
-          visuals: ['/output/test.png'],
+          visuals: ['/output/test1.png', '/output/test2.png'],
           content: { instagram: { copy: 'Test auto' } }
         }, { day: 11, hour: '18:00', format: 'carousel' });
 
         assert.equal(approvalCalled, false, 'No debe pedir aprobación por email en modo autónomo');
         assert.equal(notifyCalled, true, 'Debe enviar email informativo tras publicar');
         assert.equal(schedStatus, 'published');
+        assert.equal(bridgedJob.type, 'carousel');
+        assert.deepEqual(bridgedJob.mediaPath, ['/output/test1.png', '/output/test2.png']);
       } finally {
         if (prevReq === undefined) delete process.env.REQUIRE_EMAIL_APPROVAL;
         else process.env.REQUIRE_EMAIL_APPROVAL = prevReq;
-        publishingService.buildPublishJob = origBuild;
         publishingService.publishViaBridge = origBridge;
         approvalGateway.sendPublishedNotificationEmail = origNotify;
         approvalGateway.sendApprovalEmail = origApprove;

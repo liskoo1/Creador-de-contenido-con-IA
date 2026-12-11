@@ -629,7 +629,7 @@ class Scheduler {
     botStateService.updateScheduleEntry(day, index, { status: 'publishing', postId: savedPost.id });
 
     try {
-      const job = publishingService.buildPublishJob(savedPost);
+      const job = publishingService.resolvePublishJob(savedPost);
       if (!job) {
         botStateService.updateScheduleEntry(day, index, { status: 'failed', postId: savedPost.id });
         console.warn(`[Scheduler] ⚠️ Post ${savedPost.id} sin medios publicables.`);
