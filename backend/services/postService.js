@@ -18,7 +18,7 @@ const EXPERIMENT_META_KEYS = [
   'slideCount'
 ];
 
-const VALID_SNAPSHOT_BUCKETS = new Set(['24h', '72h', '7d', '14d', 'manual']);
+const VALID_SNAPSHOT_BUCKETS = new Set(['12h', '24h', '72h', '7d', '14d', 'manual']);
 
 class PostService {
   constructor(postsPath = POSTS_PATH) {

@@ -385,7 +385,9 @@ app.post('/api/posts/:id/metrics/sync', async (req, res) => {
   }
 
   try {
-    const result = await instagramPublisher.getMediaInsights(mediaId);
+    const rawType = String(post.contentType || post.format || '').trim().toLowerCase();
+    const mediaType = (rawType === 'reel' || rawType === 'video' || rawType === 'audio-reel' || post.video?.url) ? 'reel' : 'image';
+    const result = await instagramPublisher.getMediaInsights(mediaId, { mediaType });
 
     if (result.mock) {
       return res.status(200).json({
@@ -1178,7 +1180,9 @@ app.post('/api/experiments/sync', async (req, res) => {
     for (const post of publishedWithIG) {
       try {
         const mediaId = post.publishedPlatformIds.instagram;
-        const result = await instagramPublisher.getMediaInsights(mediaId);
+        const rawType = String(post.contentType || post.format || '').trim().toLowerCase();
+    const mediaType = (rawType === 'reel' || rawType === 'video' || rawType === 'audio-reel' || post.video?.url) ? 'reel' : 'image';
+    const result = await instagramPublisher.getMediaInsights(mediaId, { mediaType });
         if (result && result.success && result.metrics) {
           const metricsPayload = {
             ...result.metrics,

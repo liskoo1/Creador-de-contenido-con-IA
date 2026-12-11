@@ -858,7 +858,10 @@ class Scheduler {
         if (!Number.isFinite(publishedMs)) continue;
 
         const ageHours = (nowMs - publishedMs) / (1000 * 60 * 60);
-        if (!Number.isFinite(ageHours) || ageHours < 24) continue;
+        if (!Number.isFinite(ageHours) || ageHours < 0) continue;
+
+        const rawType = String(post.contentType || post.format || '').trim().toLowerCase();
+        const isStory = rawType === 'price-story' || rawType === 'story';
 
         const existingBuckets = new Set(
           Array.isArray(post.metricsSnapshots)
@@ -866,16 +869,22 @@ class Scheduler {
             : []
         );
 
-        // Determinar el bucket más reciente alcanzado por la edad del post
-        const reachedWindows = SNAPSHOT_WINDOWS.filter(w => ageHours >= w.minHours);
-        if (reachedWindows.length === 0) continue;
+        let latestWindow = null;
+        if (isStory) {
+          // Las Stories caducan a las 24h en Instagram Graph API: capturar snapshot 12h antes de expirar
+          if (ageHours < 12 || ageHours >= 24) continue;
+          latestWindow = { bucket: '12h', minHours: 12 };
+        } else {
+          if (ageHours < 24) continue;
+          const reachedWindows = SNAPSHOT_WINDOWS.filter(w => ageHours >= w.minHours);
+          if (reachedWindows.length === 0) continue;
+          latestWindow = reachedWindows[reachedWindows.length - 1];
+        }
 
-        const latestWindow = reachedWindows[reachedWindows.length - 1];
         if (existingBuckets.has(latestWindow.bucket)) continue;
 
         checked++;
         try {
-          const rawType = String(post.contentType || post.format || '').trim().toLowerCase();
           const mediaType = (rawType === 'reel' || rawType === 'video' || rawType === 'audio-reel' || post.video?.url)
             ? 'reel'
             : 'image';

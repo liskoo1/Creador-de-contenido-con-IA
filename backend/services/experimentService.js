@@ -181,18 +181,56 @@ class ExperimentService {
   }
 
   /**
-   * Compara dos items medidos para ranking de rendimiento.
-   * Prioriza SRR, luego sharesPerReach, luego reach, luego views.
+   * Calcula una puntuación compuesta multi-señal para comparar rendimiento real
+   * combinando distribución (Outlier Multiple frente a mediana), guardados (SRR)
+   * y envíos por DM (Shares/Reach).
    */
-  _comparePerformanceDesc(a, b) {
-    const aHasSrr = typeof a.srr === 'number' && Number.isFinite(a.srr);
-    const bHasSrr = typeof b.srr === 'number' && Number.isFinite(b.srr);
-    if (aHasSrr && bHasSrr && b.srr !== a.srr) return b.srr - a.srr;
-    if (aHasSrr !== bHasSrr) return aHasSrr ? -1 : 1;
+  _computePerformanceScore(item, medianReach, medianViews) {
+    const reach = typeof item.post?.metrics?.reach === 'number' && Number.isFinite(item.post.metrics.reach) ? item.post.metrics.reach : null;
+    const views = typeof item.post?.metrics?.views === 'number' && Number.isFinite(item.post.metrics.views) ? item.post.metrics.views : null;
+    const srr = typeof item.srr === 'number' && Number.isFinite(item.srr) ? item.srr : 0;
+    const spr = typeof item.sharesPerReach === 'number' && Number.isFinite(item.sharesPerReach) ? item.sharesPerReach : 0;
 
-    const aShares = typeof a.sharesPerReach === 'number' && Number.isFinite(a.sharesPerReach) ? a.sharesPerReach : -1;
-    const bShares = typeof b.sharesPerReach === 'number' && Number.isFinite(b.sharesPerReach) ? b.sharesPerReach : -1;
-    if (bShares !== aShares) return bShares - aShares;
+    let outlier = 1;
+    if (views !== null && typeof medianViews === 'number' && medianViews > 0) {
+      outlier = Math.min(views / medianViews, 5);
+    } else if (reach !== null && typeof medianReach === 'number' && medianReach > 0) {
+      outlier = Math.min(reach / medianReach, 5);
+    }
+
+    // Balance: distribución real (outlier) + guardados (SRR) + compartidos (Sends/Reach x2)
+    return Number((outlier * 2 + srr + spr * 2).toFixed(4));
+  }
+
+  /**
+   * Comprueba si un post medido cumple el umbral mínimo de alcance (>= 20)
+   * y antigüedad (>= 24h si tiene publishedAt) para evitar sesgos de muestra diminuta.
+   */
+  _isEligibleForRanking(item, nowMs = Date.now()) {
+    const reach = item.post?.metrics?.reach;
+    if (typeof reach === 'number' && Number.isFinite(reach) && reach < 20) {
+      return false;
+    }
+    const publishedStr = item.post?.publishedTo?.instagram || item.post?.publishedAt;
+    if (publishedStr) {
+      const publishedMs = new Date(publishedStr).getTime();
+      if (Number.isFinite(publishedMs)) {
+        const ageHours = (nowMs - publishedMs) / (1000 * 60 * 60);
+        if (ageHours >= 0 && ageHours < 24) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Compara dos items medidos para ranking de rendimiento.
+   */
+  _comparePerformanceDesc(a, b, medianReach = null, medianViews = null) {
+    const aScore = this._computePerformanceScore(a, medianReach, medianViews);
+    const bScore = this._computePerformanceScore(b, medianReach, medianViews);
+    if (bScore !== aScore) return bScore - aScore;
 
     const aReach = typeof a.post?.metrics?.reach === 'number' && Number.isFinite(a.post.metrics.reach) ? a.post.metrics.reach : -1;
     const bReach = typeof b.post?.metrics?.reach === 'number' && Number.isFinite(b.post.metrics.reach) ? b.post.metrics.reach : -1;
@@ -287,8 +325,10 @@ class ExperimentService {
       };
     }
 
-    // Top 3 y Bottom 3 sobre posts con métricas reales
-    const rankedDesc = [...measuredItems].sort((a, b) => this._comparePerformanceDesc(a, b));
+    // Top 3 y Bottom 3 sobre posts medidos elegibles (reach >= 20 y >= 24h si hay muestra elegible)
+    const eligibleItems = measuredItems.filter(item => this._isEligibleForRanking(item));
+    const rankingPool = eligibleItems.length > 0 ? eligibleItems : measuredItems;
+    const rankedDesc = [...rankingPool].sort((a, b) => this._comparePerformanceDesc(a, b, medianReach, medianViews));
     const topPerformers = rankedDesc.slice(0, 3).map(item => this._formatPerformer(item));
     const bottomPerformers = [...rankedDesc].reverse().slice(0, 3).map(item => this._formatPerformer(item));
 
@@ -298,6 +338,12 @@ class ExperimentService {
     if (!minSampleReached) {
       auditNotes.push(
         `Muestra insuficiente (${measuredPosts}/${minSampleSize} posts medidos): recopila al menos ${minSampleSize} publicaciones con métricas antes de extraer reglas de optimización definitivas.`
+      );
+    }
+    const excludedCount = measuredItems.length - eligibleItems.length;
+    if (eligibleItems.length > 0 && excludedCount > 0) {
+      auditNotes.push(
+        `${excludedCount} post(s) reciente(s) o con alcance < 20 excluidos del ranking Top/Bottom para evitar sesgos de muestra pequeña.`
       );
     }
 
