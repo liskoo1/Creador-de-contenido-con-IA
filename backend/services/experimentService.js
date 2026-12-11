@@ -530,6 +530,103 @@ class ExperimentService {
     const updated = this.postService.update(postId, { hypothesis });
     return updated;
   }
+
+  /**
+   * Evalúa automáticamente las hipótesis activas de posts publicados con >= 72h
+   * y alcance >= 20 comparándolos contra la mediana real de la cuenta/formato.
+   * Marca cada hipótesis como 'validated' o 'invalidated' con learningNote.
+   *
+   * @param {Date|string} [now]
+   * @returns {{ evaluated: number, validated: number, invalidated: number, skipped: number }}
+   */
+  evaluateActiveHypotheses(now = new Date()) {
+    const nowMs = (now instanceof Date ? now : new Date(now)).getTime();
+    const posts = this.postService.getAll();
+    const analysis = this.analyzeExperiments(posts);
+
+    let evaluated = 0;
+    let validated = 0;
+    let invalidated = 0;
+    let skipped = 0;
+
+    for (const post of posts) {
+      if (!post || !post.id || !post.hypothesis || typeof post.hypothesis !== 'object') continue;
+      const currentStatus = post.hypothesis.status || 'active';
+      if (currentStatus !== 'active') continue;
+
+      if (!this.isPostMeasured(post)) {
+        skipped++;
+        continue;
+      }
+
+      const publishedStr = post.publishedTo?.instagram || post.publishedAt;
+      if (!publishedStr) {
+        skipped++;
+        continue;
+      }
+      const publishedMs = new Date(publishedStr).getTime();
+      if (!Number.isFinite(publishedMs)) {
+        skipped++;
+        continue;
+      }
+      const ageHours = (nowMs - publishedMs) / (1000 * 60 * 60);
+      const reach = post.metrics?.reach;
+      if (ageHours < 72 || typeof reach !== 'number' || !Number.isFinite(reach) || reach < 20) {
+        skipped++;
+        continue;
+      }
+
+      const format = this.resolvePostFormat(post);
+      const fmtGroup = analysis.byFormat?.[format];
+      const useFmtBaseline = fmtGroup && fmtGroup.measuredPosts >= MIN_SAMPLE_SIZE;
+      const baseViews = (useFmtBaseline ? fmtGroup.medianViews : analysis.summary?.medianViews) || 0;
+      const baseReach = (useFmtBaseline ? fmtGroup.medianReach : analysis.summary?.medianReach) || 0;
+      const baseSRR = (useFmtBaseline ? fmtGroup.averageSRR : analysis.summary?.averageSRR) || 0;
+
+      const views = typeof post.metrics?.views === 'number' && Number.isFinite(post.metrics.views) ? post.metrics.views : 0;
+      const shares = typeof post.metrics?.shares === 'number' && Number.isFinite(post.metrics.shares) ? post.metrics.shares : 0;
+      const srr = this.calculateSRR(post.metrics?.saved, reach) || 0;
+      const spr = this.calculateSharesPerReach(shares, reach) || 0;
+      const skipRate = typeof post.metrics?.skip_rate === 'number' && Number.isFinite(post.metrics.skip_rate) ? post.metrics.skip_rate : null;
+      const avgWatchMs = typeof post.metrics?.avg_watch_time === 'number' && Number.isFinite(post.metrics.avg_watch_time) ? post.metrics.avg_watch_time : null;
+
+      let isWinner = false;
+      if (format === 'reel') {
+        isWinner =
+          (skipRate !== null && skipRate < 70) ||
+          (avgWatchMs !== null && avgWatchMs >= 6000) ||
+          shares > 0 ||
+          (baseViews > 0 && views >= baseViews * 1.2);
+      } else {
+        isWinner =
+          (baseViews > 0 && views >= baseViews * 1.15) ||
+          (baseReach > 0 && reach >= baseReach * 1.15) ||
+          (baseSRR > 0 && srr >= baseSRR * 1.15) ||
+          spr >= 1.0;
+      }
+
+      const nextStatus = isWinner ? 'validated' : 'invalidated';
+      const watchPart = avgWatchMs !== null ? `, watch=${(avgWatchMs / 1000).toFixed(1)}s` : '';
+      const skipPart = skipRate !== null ? `, skip=${skipRate}%` : '';
+      const learningNote = `${isWinner ? 'Validada' : 'Invalidada'} auto (${Math.round(ageHours)}h): views=${views}, reach=${reach}, SRR=${srr}%, shares=${shares}${watchPart}${skipPart}.`;
+
+      const updatedHypothesis = {
+        ...post.hypothesis,
+        angle: post.hypothesis.angle || post.experimentMeta?.angle || 'general',
+        status: nextStatus,
+        learningNote,
+        evaluatedAt: new Date(nowMs).toISOString(),
+        updatedAt: new Date(nowMs).toISOString()
+      };
+
+      this.postService.update(post.id, { hypothesis: updatedHypothesis });
+      evaluated++;
+      if (isWinner) validated++;
+      else invalidated++;
+    }
+
+    return { evaluated, validated, invalidated, skipped };
+  }
 }
 
 const defaultExperimentService = new ExperimentService();

@@ -576,5 +576,120 @@ describe('GROWTH-LOOP: Bucle de Insights, Experimentos, Memoria, Precios con Del
       assert.equal(updatedCalls[0].payload.views, 900);
       assert.equal(updatedCalls[0].payload.mediaTypeEcho, 'reel');
     });
+
+    test('e) evaluateActiveHypotheses valida e invalida hipótesis >= 72h y omite muestra < 20', () => {
+      const now = new Date('2026-12-11T12:00:00.000Z');
+      const posts = [
+        {
+          id: 'h_win',
+          contentType: 'carousel',
+          publishedAt: new Date(now.getTime() - 96 * 3600 * 1000).toISOString(),
+          metrics: { views: 250, reach: 120, saved: 10, shares: 3 },
+          hypothesis: { angle: 'Checklist inspección', status: 'active' }
+        },
+        {
+          id: 'h_lose',
+          contentType: 'reel',
+          publishedAt: new Date(now.getTime() - 100 * 3600 * 1000).toISOString(),
+          metrics: { views: 25, reach: 22, saved: 0, shares: 0, skip_rate: 91, avg_watch_time: 3100 },
+          hypothesis: { angle: 'Promo genérica app', status: 'active' }
+        },
+        {
+          id: 'h_small',
+          contentType: 'reel',
+          publishedAt: new Date(now.getTime() - 100 * 3600 * 1000).toISOString(),
+          metrics: { views: 10, reach: 5, saved: 1, shares: 0 },
+          hypothesis: { angle: 'Muestra pequeña', status: 'active' }
+        }
+      ];
+      const updates = [];
+      const mockStore = {
+        getAll: () => posts,
+        update: (id, patch) => {
+          updates.push({ id, patch });
+          const p = posts.find(x => x.id === id);
+          if (p) Object.assign(p, patch);
+          return p;
+        }
+      };
+      const { ExperimentService: ExpSvc } = require('../services/experimentService');
+      const exp = new ExpSvc(mockStore);
+      const summary = exp.evaluateActiveHypotheses(now);
+      assert.equal(summary.evaluated, 2);
+      assert.equal(summary.validated, 1);
+      assert.equal(summary.invalidated, 1);
+      assert.equal(summary.skipped, 1);
+      assert.equal(posts.find(p => p.id === 'h_win').hypothesis.status, 'validated');
+      assert.equal(posts.find(p => p.id === 'h_lose').hypothesis.status, 'invalidated');
+      assert.equal(posts.find(p => p.id === 'h_small').hypothesis.status, 'active');
+    });
+
+    test('f) buildAutonomousDirectives detecta skip_rate alto en Reels, baja viralidad y pilares pendientes', () => {
+      const samplePosts = [
+        { id: 'r1', contentType: 'reel', metrics: { views: 30, reach: 24, saved: 1, shares: 0, skip_rate: 89, avg_watch_time: 3200 } },
+        { id: 'r2', contentType: 'reel', metrics: { views: 40, reach: 30, saved: 1, shares: 0, skip_rate: 85, avg_watch_time: 3800 } },
+        { id: 'c1', contentType: 'carousel', metrics: { views: 120, reach: 60, saved: 2, shares: 0 } },
+        { id: 'c2', contentType: 'carousel', metrics: { views: 140, reach: 70, saved: 3, shares: 0 } }
+      ];
+      const mockStore = { getAll: () => samplePosts };
+      const { ExperimentService: ExpSvc } = require('../services/experimentService');
+      const { ContentMemoryService: MemSvc } = require('../services/contentMemoryService');
+      const exp = new ExpSvc(mockStore);
+      const mem = new MemSvc(mockStore, exp);
+      const promptBlock = mem.formatMemoryForPlanner();
+      assert.match(promptBlock, /ALERTA RETENCIÓN REELS/);
+      assert.match(promptBlock, /BAJA TASA DE COMPARTIDOS/);
+      assert.match(promptBlock, /EXPLORACIÓN DE PILARES PENDIENTES/);
+      assert.match(promptBlock, /EXPLORACIÓN DE FÓRMULAS DE GANCHO/);
+    });
+
+    test('g) _finalizeGeneratedPost publica directamente y envía email informativo sin pedir aprobación', async () => {
+      const prevReq = process.env.REQUIRE_EMAIL_APPROVAL;
+      const publishingService = require('../services/publishingService');
+      const approvalGateway = require('../automation/approvalGateway');
+      const origBuild = publishingService.buildPublishJob;
+      const origBridge = publishingService.publishViaBridge;
+      const origNotify = approvalGateway.sendPublishedNotificationEmail;
+      const origApprove = approvalGateway.sendApprovalEmail;
+      const origUpdatePost = postService.update;
+      const origUpdateSched = botStateService.updateScheduleEntry;
+
+      let approvalCalled = false;
+      let notifyCalled = false;
+      let schedStatus = null;
+
+      try {
+        delete process.env.REQUIRE_EMAIL_APPROVAL;
+        publishingService.buildPublishJob = () => ({ path: '/output/test.png', type: 'image', options: {} });
+        publishingService.publishViaBridge = async () => ({
+          instagram: { success: true, postId: 'ig_auto_1' },
+          facebook: { success: true, postId: 'fb_auto_1' }
+        });
+        approvalGateway.sendApprovalEmail = async () => { approvalCalled = true; };
+        approvalGateway.sendPublishedNotificationEmail = async () => { notifyCalled = true; };
+        postService.update = (id, updates) => ({ id, ...updates });
+        botStateService.updateScheduleEntry = (_d, _i, patch) => { schedStatus = patch.status; };
+
+        await scheduler._finalizeGeneratedPost(11, 0, {
+          id: 'p_auto_1',
+          contentType: 'carousel',
+          visuals: ['/output/test.png'],
+          content: { instagram: { copy: 'Test auto' } }
+        }, { day: 11, hour: '18:00', format: 'carousel' });
+
+        assert.equal(approvalCalled, false, 'No debe pedir aprobación por email en modo autónomo');
+        assert.equal(notifyCalled, true, 'Debe enviar email informativo tras publicar');
+        assert.equal(schedStatus, 'published');
+      } finally {
+        if (prevReq === undefined) delete process.env.REQUIRE_EMAIL_APPROVAL;
+        else process.env.REQUIRE_EMAIL_APPROVAL = prevReq;
+        publishingService.buildPublishJob = origBuild;
+        publishingService.publishViaBridge = origBridge;
+        approvalGateway.sendPublishedNotificationEmail = origNotify;
+        approvalGateway.sendApprovalEmail = origApprove;
+        postService.update = origUpdatePost;
+        botStateService.updateScheduleEntry = origUpdateSched;
+      }
+    });
   });
 });

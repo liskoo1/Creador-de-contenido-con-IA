@@ -1,5 +1,18 @@
 # Decisiones del espacio de trabajo
 
+## D-032 — Experimentación autónoma cerrada y publicación directa con aviso por correo (11 de diciembre de 2026)
+
+1. Autorización explícita de Luis:
+   - El Auto-Pilot debe variar autónomamente formatos, pilares, ganchos e hipótesis en base a las métricas reales sin supervisión humana, eliminar la aprobación previa obligatoria por correo y enviar únicamente un correo informativo después de publicar cada pieza.
+2. Cambios implementados:
+   - `backend/services/experimentService.js`: añadido `evaluateActiveHypotheses()` (evalúa hipótesis activas con `>= 72h` y `reach >= 20` frente a la mediana del formato/cuenta, marcándolas `validated` o `invalidated` con `learningNote`), además de ranking multi-señal sin sesgo (`reach >= 20`, `>= 24h`).
+   - `backend/services/contentMemoryService.js`: añadido `buildAutonomousDirectives()` que analiza `skip_rate` y `avg_watch_time` reales de Reels, `Shares/Reach`, comparativa de formatos, pilares/fórmulas de gancho sin explorar e hipótesis validadas/invalidadas, inyectando directivas obligatorias al planificador semanal.
+   - `backend/automation/approvalGateway.js`: añadido `sendPublishedNotificationEmail()` (sin botones de aprobar/rechazar; incluye estado por red, vista previa CID, pilar/gancho/hipótesis y copy).
+   - `backend/automation/scheduler.js`: `_finalizeGeneratedPost()` publica directamente vía `publishingService.publishViaBridge()` y notifica por correo tras publicar (se mantiene opt-in `REQUIRE_EMAIL_APPROVAL=true` por retrocompatibilidad); `runWeeklyPlanning()` exige `briefing`, `pillar`, `hookFormulaId`, `hookText`, `ctaType`, `instagramSkill` e `hypothesis` activa; `executeCreativeContent()` propaga `instagramSkill` y `experimentMeta`; `syncPublishedMetrics()` captura `12h` para `price-story` y ejecuta `evaluateActiveHypotheses()` al cierre de cada ciclo de 6h.
+3. Validación:
+   - **264/264** pruebas locales aprobadas (`npm test`), incluyendo nuevos casos en `tests/growth_loop.test.js`.
+
+
 ## D-031 — Capacidades de Crecimiento Instagram (`IG-GROWTH-001`) y cierre de brechas operativas (11 de diciembre de 2026)
 
 1. Bucle de Insights, Snapshots y Auditoría Multi-Señal:

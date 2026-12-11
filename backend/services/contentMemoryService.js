@@ -78,10 +78,103 @@ class ContentMemoryService {
   }
 
   /**
+   * Construye directivas autónomas de exploración/explotación a partir de las métricas
+   * reales de la cuenta (retención de Reels, compartidos, hipótesis validadas/invalidadas
+   * y pilares/fórmulas aún sin probar) para que el planificador varíe sin supervisión.
+   */
+  buildAutonomousDirectives(allPosts, analysis) {
+    const directives = [];
+    const posts = Array.isArray(allPosts) ? allPosts : [];
+    const summary = analysis?.summary || {};
+    const byFormat = analysis?.byFormat || {};
+
+    // 1. Diagnóstico real de retención en Reels
+    const measuredReels = posts.filter(p => {
+      const fmt = this.experimentService.resolvePostFormat(p);
+      return fmt === 'reel' && this.experimentService.isPostMeasured(p) && (p.metrics?.reach ?? 0) >= 15;
+    });
+    const skipRates = measuredReels.map(p => p.metrics?.skip_rate).filter(v => typeof v === 'number' && Number.isFinite(v));
+    const watchTimesSec = measuredReels
+      .map(p => p.metrics?.avg_watch_time)
+      .filter(v => typeof v === 'number' && Number.isFinite(v))
+      .map(ms => ms / 1000);
+
+    if (skipRates.length > 0 || watchTimesSec.length > 0) {
+      const avgSkip = skipRates.length > 0
+        ? Number((skipRates.reduce((a, b) => a + b, 0) / skipRates.length).toFixed(1))
+        : null;
+      const avgWatch = watchTimesSec.length > 0
+        ? Number((watchTimesSec.reduce((a, b) => a + b, 0) / watchTimesSec.length).toFixed(2))
+        : null;
+
+      if ((avgSkip !== null && avgSkip > 75) || (avgWatch !== null && avgWatch < 6)) {
+        directives.push(
+          `ALERTA RETENCIÓN REELS (skip_rate medio=${avgSkip ?? 'N/A'}%, watch_time medio=${avgWatch ?? 'N/A'}s): ` +
+          `PROHIBIDO abrir Reels vendiendo la app. Abre en el frame 0 con un dato económico concreto, plaga real de Almería o fecha límite normativa, ` +
+          `mantén la duración en 15-18s y menciona HelpMeAgro solo en los últimos 3 segundos.`
+        );
+      }
+    }
+
+    // 2. Diagnóstico de viralidad / compartidos (Shares/Reach)
+    if (typeof summary.averageSharesPerReach === 'number' && summary.averageSharesPerReach < 0.5 && (summary.measuredPosts || 0) >= 4) {
+      directives.push(
+        `BAJA TASA DE COMPARTIDOS (Shares/Reach=${summary.averageSharesPerReach}%): aplica la regla 70% valor práctico local / 30% producto. ` +
+        `Al menos 2 piezas de la semana deben diseñarse para guardar y reenviar por WhatsApp/DM (carrusel checklist de 6-7 slides o alerta local accionable) con CTA explícita de guardar/compartir.`
+      );
+    }
+
+    // 3. Comparativa real por formato (ej. si carruseles/noticias superan a Reels en alcance)
+    const carouselMed = byFormat.carousel?.medianViews;
+    const reelMed = byFormat.reel?.medianViews;
+    if (typeof carouselMed === 'number' && typeof reelMed === 'number' && carouselMed > reelMed * 1.5) {
+      directives.push(
+        `DESEQUILIBRIO DE FORMATOS (mediana Views: carrusel=${carouselMed} vs reel=${reelMed}): mantén carruseles educativos de alta utilidad como base estable y experimenta en Reels con ángulos informativos/locales que ya funcionaron en noticias o carruseles.`
+      );
+    }
+
+    // 4. Exploración autónoma de pilares y fórmulas de gancho aún sin probar
+    const ALL_PILLARS = ['fitosanitarios', 'mercados-subastas', 'costes-albaranes', 'juridico', 'tecnico'];
+    const testedPillars = new Set(Object.keys(analysis?.byPillar || {}));
+    const untestedPillars = ALL_PILLARS.filter(p => !testedPillars.has(p));
+    if (untestedPillars.length > 0) {
+      directives.push(
+        `EXPLORACIÓN DE PILARES PENDIENTES: incluye al menos 1-2 piezas esta semana sobre estos pilares aún sin métricas: ${untestedPillars.join(', ')}.`
+      );
+    }
+
+    const HOOK_FORMULAS = ['hook-01-contrarian', 'hook-03-nobody-tells-you', 'hook-05-time-collapse', 'hook-08-cost-leak', 'hook-12-mistake', 'hook-19-deadline'];
+    const testedHooks = new Set(Object.keys(analysis?.byHookFormula || {}));
+    const untestedHooks = HOOK_FORMULAS.filter(h => !testedHooks.has(h));
+    if (untestedHooks.length > 0) {
+      directives.push(
+        `EXPLORACIÓN DE FÓRMULAS DE GANCHO: asigna explícitamente un hookFormulaId distinto a cada pieza priorizando los no probados: ${untestedHooks.slice(0, 4).join(', ')}.`
+      );
+    }
+
+    // 5. Aprendizaje de hipótesis evaluadas automáticamente
+    const validatedHyps = posts.filter(p => p.hypothesis?.status === 'validated').slice(0, 3);
+    const invalidatedHyps = posts.filter(p => p.hypothesis?.status === 'invalidated').slice(0, 3);
+    if (validatedHyps.length > 0) {
+      directives.push(
+        `HIPÓTESIS VALIDADAS (ESCALAR/VARIAR): ${validatedHyps.map(p => `"${p.hypothesis.angle}" (${p.hypothesis.learningNote || 'ganadora'})`).join(' | ')}`
+      );
+    }
+    if (invalidatedHyps.length > 0) {
+      directives.push(
+        `HIPÓTESIS INVALIDADAS (PIVOTAR/EVITAR): ${invalidatedHyps.map(p => `"${p.hypothesis.angle}" (${p.hypothesis.learningNote || 'bajo rendimiento'})`).join(' | ')}`
+      );
+    }
+
+    return directives;
+  }
+
+  /**
    * Genera el bloque de contexto de memoria histórica para inyectar en el prompt del planificador.
    * @returns {string} Texto formateado para el agente
    */
   formatMemoryForPlanner() {
+    const allPosts = this.postService.getAll();
     const memory = this.getRecentMemory(20);
     const summary = memory.summary || {};
     const measuredPosts = Number(summary.measuredPosts || 0);
@@ -132,6 +225,19 @@ class ContentMemoryService {
       out += `\nREGLAS DE OPTIMIZACIÓN BASADAS EN EVIDENCIA (n=${measuredPosts} >= ${minSampleSize}):
 - Replica las mecánicas de retención, formato y utilidad práctica del TOP 3 con temas nuevos y sin clonar el mismo ángulo.
 - Evita repetir la estructura o enfoque de los contenidos del BOTTOM 3 salvo que propongas una hipótesis explícita de mejora.\n`;
+    }
+
+    const autonomousDirectives = this.buildAutonomousDirectives(allPosts, {
+      summary: memory.summary,
+      byFormat: memory.byFormat,
+      byPillar: memory.byPillar,
+      byHookFormula: memory.byHookFormula
+    });
+    if (autonomousDirectives.length > 0) {
+      out += `\nDIRECTIVAS AUTÓNOMAS DE EXPERIMENTACIÓN (OBLIGATORIAS PARA ESTA SEMANA):\n`;
+      autonomousDirectives.forEach((d, i) => {
+        out += `${i + 1}. ${d}\n`;
+      });
     }
 
     const pillarBreakdown = this._formatGroupBreakdown(memory.byPillar, 'PILARES');

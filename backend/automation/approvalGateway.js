@@ -251,6 +251,103 @@ class ApprovalGateway {
       console.error('[ApprovalGateway] Error enviando email:', error.message);
     }
   }
+
+  _escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  /**
+   * Envía un correo informativo DESPUÉS de que el Auto-Pilot haya publicado un contenido.
+   * No incluye botones de aprobación/rechazo; solo resume estado, redes, copy y experimento.
+   */
+  async sendPublishedNotificationEmail(post, scheduleEntry = {}, publishResult = {}) {
+    const adminEmail = process.env.ADMIN_EMAIL;
+    if (!adminEmail || !process.env.SMTP_USER || !process.env.SMTP_PASS || !process.env.SMTP_HOST) {
+      console.warn('[ApprovalGateway] Credenciales SMTP no configuradas. Saltando notificación de publicación.');
+      return;
+    }
+
+    const esc = (v) => this._escapeHtml(v);
+    const igOk = Boolean(publishResult?.instagram?.success || post?.publishedTo?.instagram);
+    const fbOk = Boolean(publishResult?.facebook?.success || post?.publishedTo?.facebook);
+    const statusLabel = (igOk && fbOk)
+      ? 'PUBLICADO EN INSTAGRAM Y FACEBOOK'
+      : (igOk || fbOk)
+        ? 'PUBLICADO PARCIALMENTE'
+        : 'ERROR AL PUBLICAR';
+    const statusColor = (igOk && fbOk) ? '#00e676' : ((igOk || fbOk) ? '#ffab00' : '#ff5252');
+
+    const igCopy = post?.content?.instagram?.copy || post?.content?.text || '';
+    const igHash = post?.content?.instagram?.hashtags || '';
+    const meta = post?.experimentMeta || {};
+    const hyp = post?.hypothesis || null;
+
+    const attachments = [];
+    let previewHtml = '';
+    const previewSource = post?.video?.thumbnail || (Array.isArray(post?.visuals) ? post.visuals[0] : null);
+    if (previewSource) {
+      const absPath = this._resolveFilePath(previewSource);
+      if (absPath) {
+        const cid = `pub_preview_${Date.now()}`;
+        const ext = path.extname(absPath).toLowerCase().replace('.', '');
+        const mimeType = (ext === 'jpg' || ext === 'jpeg') ? 'image/jpeg' : 'image/png';
+        attachments.push({ filename: path.basename(absPath), path: absPath, cid, contentType: mimeType });
+        previewHtml = `<div style="background:#0a0a12;padding:16px;text-align:center;border-left:1px solid #2a2a4a;border-right:1px solid #2a2a4a;"><img src="cid:${cid}" style="max-width:320px;border-radius:8px;border:1px solid #2a2a4a;" alt="Vista previa"></div>`;
+      }
+    }
+
+    const expRows = [];
+    if (meta.pillar) expRows.push(`<b>Pilar:</b> ${esc(meta.pillar)}`);
+    if (meta.hookFormulaId) expRows.push(`<b>Fórmula gancho:</b> ${esc(meta.hookFormulaId)}`);
+    if (meta.hookText) expRows.push(`<b>Gancho:</b> ${esc(meta.hookText)}`);
+    if (hyp?.angle) expRows.push(`<b>Hipótesis:</b> ${esc(hyp.angle)}${hyp.expectedOutcome ? ` → ${esc(hyp.expectedOutcome)}` : ''}`);
+
+    const htmlBody = `
+    <!DOCTYPE html>
+    <html>
+    <body style="margin:0;padding:0;background:#08080e;font-family:Arial,sans-serif;color:#e0e0e8;">
+      <div style="max-width:600px;margin:0 auto;padding:24px;">
+        <div style="background:#121220;border:1px solid #2a2a4a;border-radius:10px 10px 0 0;padding:20px;text-align:center;">
+          <p style="margin:0 0 6px;font-size:11px;letter-spacing:2px;color:${statusColor};font-weight:bold;">${statusLabel}</p>
+          <h2 style="margin:0;font-size:18px;color:#fff;">HelpMeAgro Auto-Pilot — ${esc((post?.contentType || scheduleEntry?.format || 'post').toUpperCase())}</h2>
+          <p style="margin:6px 0 0;font-size:12px;color:#889;">Día ${esc(scheduleEntry?.day || '-')} · ${esc(scheduleEntry?.hour || '')} · ID ${esc(post?.id || '')}</p>
+        </div>
+        ${previewHtml}
+        <div style="background:#121220;border:1px solid #2a2a4a;border-top:none;padding:18px;font-size:13px;line-height:1.5;">
+          <p style="margin:0 0 10px;">
+            <b>Instagram:</b> ${igOk ? `✅ Publicado (ID: ${esc(post?.publishedPlatformIds?.instagram || publishResult?.instagram?.postId || 'ok')})` : `❌ ${esc(publishResult?.instagram?.error || 'No publicado')}`}<br>
+            <b>Facebook:</b> ${fbOk ? `✅ Publicado (ID: ${esc(post?.publishedPlatformIds?.facebook || publishResult?.facebook?.postId || 'ok')})` : `❌ ${esc(publishResult?.facebook?.error || 'No publicado')}`}
+          </p>
+          ${expRows.length > 0 ? `<div style="background:#0d0d18;border:1px solid #22223a;border-radius:6px;padding:10px;margin:10px 0;font-size:12px;color:#b8c0d8;">${expRows.join('<br>')}</div>` : ''}
+          ${igCopy ? `<div style="background:#0d0d18;border-left:3px solid #00e676;padding:10px 12px;margin-top:10px;white-space:pre-wrap;font-size:12px;">${esc(igCopy)}${igHash ? `\n\n${esc(igHash)}` : ''}</div>` : ''}
+        </div>
+        <div style="background:#0d0d18;border:1px solid #2a2a4a;border-top:none;border-radius:0 0 10px 10px;padding:12px;text-align:center;font-size:11px;color:#667;">
+          Notificación automática tras publicación · Las métricas se sincronizarán y evaluarán automáticamente.
+        </div>
+      </div>
+    </body>
+    </html>`;
+
+    try {
+      const transporter = this._getTransporter();
+      const icon = (igOk && fbOk) ? '✅' : ((igOk || fbOk) ? '⚠️' : '❌');
+      await transporter.sendMail({
+        from: `"${process.env.SMTP_FROM_NAME || 'AI Auto-Pilot'}" <${process.env.SMTP_USER}>`,
+        to: adminEmail,
+        subject: `${icon} Publicado automáticamente — [${(post?.contentType || scheduleEntry?.format || 'POST').toUpperCase()}] ${String(scheduleEntry?.concept || post?.briefing || '').slice(0, 50)}`,
+        html: htmlBody,
+        attachments: attachments.length > 0 ? attachments : undefined
+      });
+      console.log(`[ApprovalGateway] 📢 Email informativo de publicación enviado a ${adminEmail}`);
+    } catch (error) {
+      console.error('[ApprovalGateway] Error enviando email de notificación de publicación:', error.message);
+    }
+  }
 }
 
 module.exports = new ApprovalGateway();
