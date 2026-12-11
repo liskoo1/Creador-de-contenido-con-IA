@@ -62,14 +62,21 @@ class InstagramSkillsService {
     return refs.join('\n\n') + '\n\n' + POLICY;
   }
 
-  async forAgent(role, format) {
+  async forAgent(role, format, explicitSkill = null) {
     let ids = [];
     if (role === 'content-writer') {
       ids = ['ig-caption', 'ig-human'];
       if (['video', 'audio-reel'].includes(format)) ids.push('ig-reel');
       if (format === 'carousel') ids.push('ig-carousel');
-    } else if (role === 'content-reviewer') ids = ['ig-caption', 'ig-human'];
-    else if (role === 'social-media-planner') ids = ['ig-plan'];
+      if (typeof explicitSkill === 'string' && Object.hasOwn(CATALOG, explicitSkill.trim())) {
+        ids.push(explicitSkill.trim());
+      }
+    } else if (role === 'content-reviewer') {
+      ids = ['ig-caption', 'ig-human'];
+      if (typeof explicitSkill === 'string' && Object.hasOwn(CATALOG, explicitSkill.trim())) {
+        ids.push(explicitSkill.trim());
+      }
+    } else if (role === 'social-media-planner') ids = ['ig-plan'];
     if (!ids.length) return '';
     return await this.context(ids) + `\nCONTRATO DE INTEGRACIÓN:
 Conserva EXACTAMENTE el esquema JSON solicitado por la habilidad principal y el input.

@@ -92,9 +92,16 @@ class AgentOrchestrator {
     return { resolvedImage, resolvedVideo };
   }
 
-  async runFullWorkflow(briefing, brandContext, contentType, mediaType, aspectRatio = '1:1', externalReferences = [], refMode = 'reference', engineMode = 'remotion', imageModel = 'default', projectId = null, videoProvider = null) {
+  async runFullWorkflow(briefing, brandContext, contentType, mediaType, aspectRatio = '1:1', externalReferences = [], refMode = 'reference', engineMode = 'remotion', imageModel = 'default', projectId = null, videoProvider = null, instagramSkill = null, experimentMeta = null) {
     const { resolvedImage, resolvedVideo } = this._resolveMediaProviders(imageModel, videoProvider);
     imageModel = resolvedImage;
+    const cleanInstagramSkill = (typeof instagramSkill === 'string' && instagramSkill.trim()) ? instagramSkill.trim() : null;
+    const initialExperimentMeta = (experimentMeta && typeof experimentMeta === 'object' && !Array.isArray(experimentMeta))
+      ? { ...experimentMeta }
+      : {};
+    if (cleanInstagramSkill && !initialExperimentMeta.instagramSkill) {
+      initialExperimentMeta.instagramSkill = cleanInstagramSkill;
+    }
     const resolvedVideoProvider = resolvedVideo;
     let projectState = {
       briefing,
@@ -107,6 +114,7 @@ class AgentOrchestrator {
       visuals: [], 
       video: null,
       researchData: null,
+      experimentMeta: Object.keys(initialExperimentMeta).length > 0 ? initialExperimentMeta : null,
       progress: { phase: 'init', detail: '', sceneProgress: 0, totalScenes: 0 }
     };
 
@@ -249,8 +257,19 @@ Devuelve JSON:
         const angle = strategyRaw?.angle || strategyRaw?.text || '';
         const hook = strategyRaw?.hook || '';
         const cta = strategyRaw?.cta || '';
+        const audienceInsight = strategyRaw?.audience_insight || '';
+        if (angle || hook || cta || audienceInsight) {
+          projectState.experimentMeta = {
+            ...(projectState.experimentMeta || {}),
+            ...(angle && !projectState.experimentMeta?.angle ? { angle } : {}),
+            ...(hook && !projectState.experimentMeta?.hookText ? { hookText: hook } : {}),
+            ...(cta && !projectState.experimentMeta?.ctaType ? { ctaType: cta } : {}),
+            ...(audienceInsight && !projectState.experimentMeta?.audienceInsight ? { audienceInsight } : {}),
+            ...(cleanInstagramSkill ? { instagramSkill: cleanInstagramSkill } : {})
+          };
+        }
         if (angle || hook) {
-          strategyContext = `\n\nESTRATEGIA (obligatoria):\nÁNGULO: ${angle}\nGANCHO: ${hook}\nCTA: ${cta}\nINSIGHT: ${strategyRaw?.audience_insight || ''}\nEVITAR: ${JSON.stringify(strategyRaw?.avoid || [])}`;
+          strategyContext = `\n\nESTRATEGIA (obligatoria):\nÁNGULO: ${angle}\nGANCHO: ${hook}\nCTA: ${cta}\nINSIGHT: ${audienceInsight}\nEVITAR: ${JSON.stringify(strategyRaw?.avoid || [])}`;
           console.log(`[Swarm] ✅ Estrategia: ${String(angle).substring(0, 80)}...`);
         }
       } catch (err) {
@@ -292,7 +311,11 @@ Devuelve JSON:
         writingPrompt += `\n\nINSTRUCCIÓN: El copy que generes DEBE estar basado al 100% en la información anterior. No inventes datos. Adapta el tono al formato ${contentType}.`;
       }
 
-      let writingContext = { brandSummary: cleanBrandContext, instagramFormat: contentType };
+      let writingContext = {
+        brandSummary: cleanBrandContext,
+        instagramFormat: contentType,
+        ...(cleanInstagramSkill ? { instagramSkill: cleanInstagramSkill } : {})
+      };
 
       const visionRefs = (externalReferences || []).filter(ref => ref.mode === 'vision');
       if (visionRefs.length > 0) {

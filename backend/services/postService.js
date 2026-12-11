@@ -5,15 +5,42 @@ const crypto = require('crypto');
 const POSTS_PATH = path.join(__dirname, '../data/posts.json');
 const OUTPUT_DIR = path.join(__dirname, '../output');
 
+const EXPERIMENT_META_KEYS = [
+  'pillar',
+  'hookFormulaId',
+  'hookText',
+  'angle',
+  'ctaType',
+  'instagramSkill',
+  'variantGroup',
+  'variantLabel',
+  'durationSec',
+  'slideCount'
+];
+
+const VALID_SNAPSHOT_BUCKETS = new Set(['24h', '72h', '7d', '14d', 'manual']);
+
 class PostService {
-  constructor() {
+  constructor(postsPath = POSTS_PATH) {
+    this.postsPath = postsPath;
     this.initDB();
   }
 
   initDB() {
-    const dir = path.dirname(POSTS_PATH);
+    const dir = path.dirname(this.postsPath);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    if (!fs.existsSync(POSTS_PATH)) fs.writeFileSync(POSTS_PATH, JSON.stringify([], null, 2));
+    if (!fs.existsSync(this.postsPath)) fs.writeFileSync(this.postsPath, JSON.stringify([], null, 2));
+  }
+
+  _normalizeExperimentMeta(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+    const normalized = { ...raw };
+    for (const key of EXPERIMENT_META_KEYS) {
+      if (raw[key] !== undefined) {
+        normalized[key] = raw[key];
+      }
+    }
+    return normalized;
   }
 
   _sanitizeMediaUrl(url, localBase) {
@@ -27,7 +54,7 @@ class PostService {
 
   getAll() {
     try {
-      const data = fs.readFileSync(POSTS_PATH, 'utf8');
+      const data = fs.readFileSync(this.postsPath, 'utf8');
       const posts = JSON.parse(data);
       let mutated = false;
       const localBase = `http://localhost:${process.env.PORT || 3001}`;
@@ -57,7 +84,7 @@ class PostService {
         }
       }
       if (mutated) {
-        fs.writeFileSync(POSTS_PATH, JSON.stringify(posts, null, 2));
+        fs.writeFileSync(this.postsPath, JSON.stringify(posts, null, 2));
       }
       return posts;
     } catch (e) {
@@ -79,6 +106,14 @@ class PostService {
         ...(sanitizedPost.video.thumbnail ? { thumbnail: this._sanitizeMediaUrl(sanitizedPost.video.thumbnail, localBase) } : {})
       };
     }
+    if (post && post.experimentMeta !== undefined) {
+      const normalizedMeta = this._normalizeExperimentMeta(post.experimentMeta);
+      if (normalizedMeta) {
+        sanitizedPost.experimentMeta = normalizedMeta;
+      } else {
+        delete sanitizedPost.experimentMeta;
+      }
+    }
     const newPost = {
       id: Date.now().toString(),
       timestamp: new Date().toISOString(),
@@ -86,7 +121,7 @@ class PostService {
       approvalToken: (post && post.approvalToken) || crypto.randomUUID()
     };
     posts.unshift(newPost);
-    fs.writeFileSync(POSTS_PATH, JSON.stringify(posts, null, 2));
+    fs.writeFileSync(this.postsPath, JSON.stringify(posts, null, 2));
     return newPost;
   }
 
@@ -98,17 +133,19 @@ class PostService {
     const idx = posts.findIndex(p => p.id === id);
     if (idx === -1) return null;
     posts[idx] = { ...posts[idx], ...updates };
-    fs.writeFileSync(POSTS_PATH, JSON.stringify(posts, null, 2));
+    fs.writeFileSync(this.postsPath, JSON.stringify(posts, null, 2));
     return posts[idx];
   }
 
   /**
-   * Actualiza el objeto de métricas de un post y persiste en posts.json.
+   * Actualiza el objeto de métricas de un post, mantiene snapshots históricos
+   * por bucket ('24h' | '72h' | '7d' | '14d' | 'manual') y persiste en disco.
    * @param {string} id - ID del post.
-   * @param {object} metricsData - Datos de métricas a fusionar/actualizar.
+   * @param {object} metricsPayload - Datos de métricas a fusionar/actualizar.
+   * @param {object} [options] - Opciones del snapshot ({ bucket, ageHours, fetchedAt, origin }).
    * @returns {object|null} - Post actualizado o null si no se encuentra.
    */
-  updateMetrics(id, metricsData) {
+  updateMetrics(id, metricsPayload, options = {}) {
     const posts = this.getAll();
     const idx = posts.findIndex(p => p.id === id);
     if (idx === -1) return null;
@@ -117,12 +154,54 @@ class PostService {
       ? posts[idx].metrics
       : {};
 
+    const payload = (metricsPayload && typeof metricsPayload === 'object') ? metricsPayload : {};
     posts[idx].metrics = {
       ...existingMetrics,
-      ...(metricsData || {})
+      ...payload
     };
 
-    fs.writeFileSync(POSTS_PATH, JSON.stringify(posts, null, 2));
+    const rawBucket = typeof options.bucket === 'string' ? options.bucket.trim() : 'manual';
+    const bucket = VALID_SNAPSHOT_BUCKETS.has(rawBucket) ? rawBucket : 'manual';
+    const fetchedAt = options.fetchedAt || payload.fetchedAt || new Date().toISOString();
+    const origin = options.origin || payload.origin || (bucket === 'manual' ? 'manual' : 'api');
+
+    let ageHours = null;
+    if (typeof options.ageHours === 'number' && Number.isFinite(options.ageHours) && options.ageHours >= 0) {
+      ageHours = Number(options.ageHours.toFixed(1));
+    } else {
+      const refDateStr = posts[idx].publishedTo?.instagram || posts[idx].publishedAt;
+      if (refDateStr) {
+        const diffMs = new Date(fetchedAt).getTime() - new Date(refDateStr).getTime();
+        if (Number.isFinite(diffMs) && diffMs >= 0) {
+          ageHours = Number((diffMs / (1000 * 60 * 60)).toFixed(1));
+        }
+      }
+    }
+
+    const snapshotEntry = {
+      bucket,
+      ageHours,
+      fetchedAt,
+      origin,
+      metrics: { ...payload }
+    };
+
+    if (!Array.isArray(posts[idx].metricsSnapshots)) {
+      posts[idx].metricsSnapshots = [];
+    }
+
+    if (bucket !== 'manual') {
+      const existingSnapIdx = posts[idx].metricsSnapshots.findIndex(s => s && s.bucket === bucket);
+      if (existingSnapIdx !== -1) {
+        posts[idx].metricsSnapshots[existingSnapIdx] = snapshotEntry;
+      } else {
+        posts[idx].metricsSnapshots.push(snapshotEntry);
+      }
+    } else {
+      posts[idx].metricsSnapshots.push(snapshotEntry);
+    }
+
+    fs.writeFileSync(this.postsPath, JSON.stringify(posts, null, 2));
     return posts[idx];
   }
 
@@ -184,9 +263,11 @@ class PostService {
     }
 
     const updated = posts.filter(p => p.id !== id);
-    fs.writeFileSync(POSTS_PATH, JSON.stringify(updated, null, 2));
+    fs.writeFileSync(this.postsPath, JSON.stringify(updated, null, 2));
     return true;
   }
 }
 
-module.exports = new PostService();
+const defaultPostService = new PostService();
+defaultPostService.PostService = PostService;
+module.exports = defaultPostService;

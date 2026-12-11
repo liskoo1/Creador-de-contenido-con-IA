@@ -193,7 +193,7 @@ class Agent {
     // Ruta con skill: cargar instrucciones y generar texto
     const skillPrompt = await skillLoader.loadSkill(this.skillName);
     const productContextSection = productContextService.getAsPromptSection();
-    const instagramGuidance = await instagramSkillsService.forAgent(this.skillName, context.instagramFormat);
+    const instagramGuidance = await instagramSkillsService.forAgent(this.skillName, context.instagramFormat, context.instagramSkill);
     
     const finalPrompt = `
       INSTRUCCIONES DE LA HABILIDAD:

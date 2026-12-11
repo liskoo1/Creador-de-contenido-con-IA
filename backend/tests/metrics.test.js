@@ -45,9 +45,10 @@ describe('MET-001: Suite de Métricas e Insights de Instagram', () => {
       // reach = 120
       // saved = ausente de values (debe ser null)
       // total_interactions = 0 legítimo vía total_value
-      global.fetch = async (url) => {
-        assert.ok(url.includes('/insights?metric=impressions,reach,saved,total_interactions'));
-        assert.ok(url.includes('access_token=EAABtest_token'));
+      global.fetch = async (url, options) => {
+        assert.ok(url.includes('/insights?metric=views,reach,saved,shares,likes,comments,total_interactions'));
+        assert.ok(!url.includes('access_token='), 'El token no debe viajar en query string');
+        assert.equal(options?.headers?.Authorization, 'Bearer EAABtest_token');
 
         return {
           ok: true,

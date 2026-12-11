@@ -42,6 +42,61 @@ class AgroDataService {
     return this.pool;
   }
 
+  /**
+   * Enriquece las filas de precios actuales comparándolas contra un conjunto previo
+   * del día anterior disponible.
+   * @param {Array<object>} currentRows
+   * @param {Array<object>} prevRows
+   * @returns {Array<object>}
+   */
+  enrichPricesWithDelta(currentRows = [], prevRows = []) {
+    const current = Array.isArray(currentRows) ? currentRows : [];
+    const previous = Array.isArray(prevRows) ? prevRows : [];
+
+    const prevMap = new Map();
+    for (const row of previous) {
+      if (!row || !row.NombreProductoCompleto) continue;
+      const key = String(row.NombreProductoCompleto).trim().toLowerCase();
+      const price = parseFloat(row.Precio);
+      if (Number.isFinite(price)) {
+        prevMap.set(key, price);
+      }
+    }
+
+    return current.map(row => {
+      const key = String(row?.NombreProductoCompleto || '').trim().toLowerCase();
+      const currentPrice = parseFloat(row?.Precio);
+      const prevPrice = prevMap.has(key) ? prevMap.get(key) : null;
+
+      if (!Number.isFinite(currentPrice) || prevPrice === null || !Number.isFinite(prevPrice)) {
+        return {
+          ...row,
+          previousPrice: null,
+          delta: null,
+          deltaFormatted: null
+        };
+      }
+
+      const delta = Number((currentPrice - prevPrice).toFixed(2));
+      const absFormatted = Math.abs(delta).toFixed(2).replace('.', ',');
+      let deltaFormatted;
+      if (delta > 0) {
+        deltaFormatted = `▲ +${absFormatted} €/kg`;
+      } else if (delta < 0) {
+        deltaFormatted = `▼ -${absFormatted} €/kg`;
+      } else {
+        deltaFormatted = `= 0,00 €/kg`;
+      }
+
+      return {
+        ...row,
+        previousPrice: Number(prevPrice.toFixed(2)),
+        delta,
+        deltaFormatted
+      };
+    });
+  }
+
   async getLatestPrices(count = 6) {
     const pool = this._getPool();
     const limit = parseInt(count || process.env.AGRO_PRICE_CARD_COUNT || 6);
@@ -55,7 +110,23 @@ class AgroDataService {
       [limit]
     );
 
-    return rows;
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return [];
+    }
+
+    try {
+      const latestDate = rows[0].Fecha;
+      const [prevRows] = await pool.query(
+        `SELECT NombreProductoCompleto, Precio, Fecha
+         FROM preciosmedios
+         WHERE Fecha = (SELECT MAX(Fecha) FROM preciosmedios WHERE Fecha < ?)`,
+        [latestDate]
+      );
+      return this.enrichPricesWithDelta(rows, prevRows);
+    } catch (err) {
+      console.warn('[AgroData] No se pudieron consultar precios del día anterior para delta:', err.message);
+      return this.enrichPricesWithDelta(rows, []);
+    }
   }
 
   /**
@@ -183,4 +254,6 @@ NUMERO ELEGIDO:`;
   }
 }
 
-module.exports = new AgroDataService();
+const defaultAgroDataService = new AgroDataService();
+defaultAgroDataService.AgroDataService = AgroDataService;
+module.exports = defaultAgroDataService;

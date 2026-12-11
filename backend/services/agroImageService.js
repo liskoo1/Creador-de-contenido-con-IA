@@ -91,6 +91,12 @@ Exact names/prices. MUST be 9:16.`
   }
 ];
 
+const PRICE_STORY_POLL_QUESTIONS = [
+  '¿Cómo ves los precios hoy? ¿Suben o bajan?',
+  '¿Vendes hoy o esperas repunte esta semana?',
+  '¿Qué cultivo está más justo en tu zona hoy?'
+];
+
 class AgroImageService {
   _ensureOutputDir() {
     const dir = path.join(__dirname, '..', process.env.AGRO_PRICE_CARD_OUTPUT_DIR || 'output/agro/');
@@ -117,11 +123,7 @@ class AgroImageService {
     return 'google';
   }
 
-  async generatePriceCardImage(prices) {
-    if (!prices || prices.length === 0) {
-      throw new Error('No hay precios para generar la imagen.');
-    }
-
+  _buildPricePrompt(prices, options = {}) {
     const meta = productContextService.getMetadata();
     const productName = meta.productName || '';
     const website = meta.website || '';
@@ -133,24 +135,49 @@ class AgroImageService {
 
     const cardsData = prices.map(p => ({
       nombre: p.NombreProductoCompleto,
-      precio: parseFloat(p.Precio).toFixed(2)
+      precio: parseFloat(p.Precio).toFixed(2),
+      deltaFormatted: (typeof p.deltaFormatted === 'string' && p.deltaFormatted.trim()) ? p.deltaFormatted.trim() : null
     }));
 
     const cardsText = '\nPRODUCT DATA:\n' + cardsData.map((c, i) =>
-      `Card ${i + 1}: "${c.nombre}" - ${c.precio} EUR/kg`
+      `Card ${i + 1}: "${c.nombre}" - ${c.precio} EUR/kg${c.deltaFormatted ? ` (${c.deltaFormatted})` : ''}`
     ).join('\n');
 
     const daySeed = new Date(prices[0].Fecha).getDate() + new Date().getMonth();
     const template = this._pickTemplate(PRICE_TEMPLATES, daySeed);
-    console.log(`[AgroImage] Plantilla precios: ${template.id}`);
+
+    let pollText = '';
+    if (options.pollQuestion !== false) {
+      if (typeof options.pollQuestion === 'string' && options.pollQuestion.trim()) {
+        pollText = options.pollQuestion.trim();
+      } else {
+        pollText = PRICE_STORY_POLL_QUESTIONS[Math.abs(daySeed) % PRICE_STORY_POLL_QUESTIONS.length];
+      }
+    }
+
+    const footerParts = [];
+    if (pollText) footerParts.push(pollText);
+    if (website) footerParts.push(website);
+    const footerText = footerParts.join(' · ');
 
     const prompt = template.build({
       industry: industry ? ` for ${industry} products` : '',
       headerTitle: productName ? `PRECIOS ${productName.toUpperCase()}` : 'PRECIOS MEDIOS',
       fecha,
-      footerText: website || '',
+      footerText,
       cardsText
     });
+
+    return { prompt, templateId: template.id, cardsText, footerText };
+  }
+
+  async generatePriceCardImage(prices, options = {}) {
+    if (!prices || prices.length === 0) {
+      throw new Error('No hay precios para generar la imagen.');
+    }
+
+    const { prompt, templateId } = this._buildPricePrompt(prices, options);
+    console.log(`[AgroImage] Plantilla precios: ${templateId}`);
 
     const provider = this._resolveImageProvider();
     let result = null;

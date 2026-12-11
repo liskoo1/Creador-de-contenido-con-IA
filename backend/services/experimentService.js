@@ -1,6 +1,7 @@
 const postService = require('./postService');
 
 const SUPPORTED_FORMATS = ['carousel', 'reel', 'single', 'news-post', 'price-story'];
+const MIN_SAMPLE_SIZE = 4;
 
 class ExperimentService {
   constructor(customPostService = postService) {
@@ -33,6 +34,102 @@ class ExperimentService {
   }
 
   /**
+   * Calcula Shares-to-Reach (%): (shares / reach) * 100.
+   * Si el denominador <= 0 o no es finito (o shares < 0 / no finito), devuelve null.
+   */
+  calculateSharesPerReach(shares, reach) {
+    if (
+      typeof reach !== 'number' ||
+      typeof shares !== 'number' ||
+      !Number.isFinite(reach) ||
+      !Number.isFinite(shares) ||
+      reach <= 0 ||
+      shares < 0
+    ) {
+      return null;
+    }
+
+    const ratio = (shares / reach) * 100;
+    return Number.isFinite(ratio) ? Number(ratio.toFixed(2)) : null;
+  }
+
+  /**
+   * Calcula Likes-to-Reach (%): (likes / reach) * 100.
+   * Si el denominador <= 0 o no es finito (o likes < 0 / no finito), devuelve null.
+   */
+  calculateLikesPerReach(likes, reach) {
+    if (
+      typeof reach !== 'number' ||
+      typeof likes !== 'number' ||
+      !Number.isFinite(reach) ||
+      !Number.isFinite(likes) ||
+      reach <= 0 ||
+      likes < 0
+    ) {
+      return null;
+    }
+
+    const ratio = (likes / reach) * 100;
+    return Number.isFinite(ratio) ? Number(ratio.toFixed(2)) : null;
+  }
+
+  /**
+   * Calcula el ratio de retención en vídeo/Reel: avgWatchTimeSec / durationSec.
+   * Devuelve un ratio numérico redondeado a 2 decimales (puede superar 1.0 si hay replays) o null.
+   */
+  calculateRetentionRatio(avgWatchTimeSec, durationSec) {
+    if (
+      typeof avgWatchTimeSec !== 'number' ||
+      typeof durationSec !== 'number' ||
+      !Number.isFinite(avgWatchTimeSec) ||
+      !Number.isFinite(durationSec) ||
+      durationSec <= 0 ||
+      avgWatchTimeSec < 0
+    ) {
+      return null;
+    }
+
+    const ratio = avgWatchTimeSec / durationSec;
+    return Number.isFinite(ratio) ? Number(ratio.toFixed(2)) : null;
+  }
+
+  /**
+   * Calcula el múltiplo respecto a la mediana (outlier multiple): value / median.
+   * Devuelve un número con 2 decimales o null si median <= 0 o los valores no son válidos.
+   */
+  calculateOutlierMultiple(value, median) {
+    if (
+      typeof value !== 'number' ||
+      typeof median !== 'number' ||
+      !Number.isFinite(value) ||
+      !Number.isFinite(median) ||
+      median <= 0 ||
+      value < 0
+    ) {
+      return null;
+    }
+
+    const multiple = value / median;
+    return Number.isFinite(multiple) ? Number(multiple.toFixed(2)) : null;
+  }
+
+  /**
+   * Calcula la mediana de un array numérico de valores >= 0.
+   */
+  _calculateMedian(values) {
+    const valid = (Array.isArray(values) ? values : [])
+      .filter(v => typeof v === 'number' && Number.isFinite(v) && v >= 0)
+      .sort((a, b) => a - b);
+
+    if (valid.length === 0) return null;
+    const mid = Math.floor(valid.length / 2);
+    const median = valid.length % 2 === 1
+      ? valid[mid]
+      : (valid[mid - 1] + valid[mid]) / 2;
+    return Number(median.toFixed(1));
+  }
+
+  /**
    * Resuelve el formato normalizado de una publicación.
    * @param {object} post - Objeto post.
    * @returns {string} Formato normalizado ('carousel', 'reel', 'single', 'news-post', 'price-story').
@@ -60,12 +157,55 @@ class ExperimentService {
     if (!post || !post.metrics || typeof post.metrics !== 'object' || Array.isArray(post.metrics)) {
       return false;
     }
-    const metricKeys = ['reach', 'saved', 'impressions', 'likes', 'comments', 'shares', 'total_interactions'];
+    const metricKeys = ['views', 'reach', 'saved', 'impressions', 'likes', 'comments', 'shares', 'total_interactions'];
     return metricKeys.some(k => typeof post.metrics[k] === 'number' && Number.isFinite(post.metrics[k]));
   }
 
+  _formatPerformer(item) {
+    return {
+      id: item.post.id,
+      format: item.format,
+      srr: item.srr,
+      sharesPerReach: item.sharesPerReach,
+      likesPerReach: item.likesPerReach,
+      reach: item.post.metrics?.reach ?? null,
+      views: item.post.metrics?.views ?? null,
+      saved: item.post.metrics?.saved ?? null,
+      shares: item.post.metrics?.shares ?? null,
+      pillar: item.pillar || null,
+      hookFormulaId: item.hookFormulaId || null,
+      hypothesis: item.post.hypothesis || null,
+      briefing: item.post.briefing || null,
+      publishedAt: item.post.publishedAt || null
+    };
+  }
+
   /**
-   * Calcula agregaciones (totales, promedios y top performer) para una colección de posts clasificados.
+   * Compara dos items medidos para ranking de rendimiento.
+   * Prioriza SRR, luego sharesPerReach, luego reach, luego views.
+   */
+  _comparePerformanceDesc(a, b) {
+    const aHasSrr = typeof a.srr === 'number' && Number.isFinite(a.srr);
+    const bHasSrr = typeof b.srr === 'number' && Number.isFinite(b.srr);
+    if (aHasSrr && bHasSrr && b.srr !== a.srr) return b.srr - a.srr;
+    if (aHasSrr !== bHasSrr) return aHasSrr ? -1 : 1;
+
+    const aShares = typeof a.sharesPerReach === 'number' && Number.isFinite(a.sharesPerReach) ? a.sharesPerReach : -1;
+    const bShares = typeof b.sharesPerReach === 'number' && Number.isFinite(b.sharesPerReach) ? b.sharesPerReach : -1;
+    if (bShares !== aShares) return bShares - aShares;
+
+    const aReach = typeof a.post?.metrics?.reach === 'number' && Number.isFinite(a.post.metrics.reach) ? a.post.metrics.reach : -1;
+    const bReach = typeof b.post?.metrics?.reach === 'number' && Number.isFinite(b.post.metrics.reach) ? b.post.metrics.reach : -1;
+    if (bReach !== aReach) return bReach - aReach;
+
+    const aViews = typeof a.post?.metrics?.views === 'number' && Number.isFinite(a.post.metrics.views) ? a.post.metrics.views : -1;
+    const bViews = typeof b.post?.metrics?.views === 'number' && Number.isFinite(b.post.metrics.views) ? b.post.metrics.views : -1;
+    return bViews - aViews;
+  }
+
+  /**
+   * Calcula agregaciones (totales, promedios, medianas, top/bottom performers y muestra mínima)
+   * para una colección de posts clasificados.
    * @param {Array<object>} items - Lista de posts enriquecidos.
    * @returns {object} Métricas agregadas del grupo.
    */
@@ -75,7 +215,7 @@ class ExperimentService {
     const measuredPosts = measuredItems.length;
     const pendingMetricsPosts = totalPosts - measuredPosts;
 
-    // Promedio de reach: solo posts con reach numérico >= 0
+    // Promedio y mediana de reach: solo posts con reach numérico >= 0
     const reachValues = items
       .map(i => i.post?.metrics?.reach)
       .filter(r => typeof r === 'number' && Number.isFinite(r) && r >= 0);
@@ -83,6 +223,15 @@ class ExperimentService {
     const averageReach = reachValues.length > 0
       ? Number((reachValues.reduce((acc, v) => acc + v, 0) / reachValues.length).toFixed(1))
       : null;
+
+    const medianReach = this._calculateMedian(reachValues);
+
+    // Mediana de views: solo posts con views numérico >= 0
+    const viewsValues = items
+      .map(i => i.post?.metrics?.views)
+      .filter(v => typeof v === 'number' && Number.isFinite(v) && v >= 0);
+
+    const medianViews = this._calculateMedian(viewsValues);
 
     // Promedio de saved: solo posts con saved numérico >= 0
     const savedValues = items
@@ -102,7 +251,25 @@ class ExperimentService {
       ? Number((srrValues.reduce((acc, v) => acc + v, 0) / srrValues.length).toFixed(2))
       : null;
 
-    // Top performer: post medido con mayor SRR
+    // Promedio de Shares-to-Reach (%)
+    const sharesPerReachValues = items
+      .map(i => i.sharesPerReach)
+      .filter(s => typeof s === 'number' && Number.isFinite(s));
+
+    const averageSharesPerReach = sharesPerReachValues.length > 0
+      ? Number((sharesPerReachValues.reduce((acc, v) => acc + v, 0) / sharesPerReachValues.length).toFixed(2))
+      : null;
+
+    // Promedio de Likes-to-Reach (%)
+    const likesPerReachValues = items
+      .map(i => i.likesPerReach)
+      .filter(s => typeof s === 'number' && Number.isFinite(s));
+
+    const averageLikesPerReach = likesPerReachValues.length > 0
+      ? Number((likesPerReachValues.reduce((acc, v) => acc + v, 0) / likesPerReachValues.length).toFixed(2))
+      : null;
+
+    // Top performer (retrocompatible): post medido con mayor SRR
     let topPerformer = null;
     const itemsWithSRR = items.filter(i => typeof i.srr === 'number' && Number.isFinite(i.srr));
     if (itemsWithSRR.length > 0) {
@@ -120,22 +287,46 @@ class ExperimentService {
       };
     }
 
+    // Top 3 y Bottom 3 sobre posts con métricas reales
+    const rankedDesc = [...measuredItems].sort((a, b) => this._comparePerformanceDesc(a, b));
+    const topPerformers = rankedDesc.slice(0, 3).map(item => this._formatPerformer(item));
+    const bottomPerformers = [...rankedDesc].reverse().slice(0, 3).map(item => this._formatPerformer(item));
+
+    const minSampleSize = MIN_SAMPLE_SIZE;
+    const minSampleReached = measuredPosts >= minSampleSize;
+    const auditNotes = [];
+    if (!minSampleReached) {
+      auditNotes.push(
+        `Muestra insuficiente (${measuredPosts}/${minSampleSize} posts medidos): recopila al menos ${minSampleSize} publicaciones con métricas antes de extraer reglas de optimización definitivas.`
+      );
+    }
+
     return {
       totalPosts,
       measuredPosts,
       pendingMetricsPosts,
       averageReach,
+      medianReach,
+      medianViews,
       averageSaved,
       averageSRR,
-      topPerformer
+      averageSharesPerReach,
+      averageLikesPerReach,
+      topPerformer,
+      topPerformers,
+      bottomPerformers,
+      minSampleSize,
+      minSampleReached,
+      auditNotes
     };
   }
 
   /**
-   * Analiza el historial de posts clasificando por formato y rendimiento empírico.
+   * Analiza el historial de posts clasificando por formato, pilar, fórmula de gancho
+   * y rendimiento empírico.
    *
    * @param {Array<object>} posts - Lista de publicaciones a evaluar.
-   * @returns {object} Agregados globales, por formato y detalle de posts.
+   * @returns {object} Agregados globales, por formato, por pilar, por gancho y detalle de posts.
    */
   analyzeExperiments(posts) {
     const rawPosts = Array.isArray(posts) ? posts : [];
@@ -147,12 +338,28 @@ class ExperimentService {
       const format = this.resolvePostFormat(post);
       const isMeasured = this.isPostMeasured(post);
       const srr = isMeasured ? this.calculateSRR(post.metrics?.saved, post.metrics?.reach) : null;
+      const sharesPerReach = isMeasured ? this.calculateSharesPerReach(post.metrics?.shares, post.metrics?.reach) : null;
+      const likesPerReach = isMeasured ? this.calculateLikesPerReach(post.metrics?.likes, post.metrics?.reach) : null;
+      const avgWatch = post.metrics?.avg_watch_time;
+      const durationSec = post.experimentMeta?.durationSec ?? post.durationSec ?? null;
+      const retentionRatio = isMeasured ? this.calculateRetentionRatio(avgWatch, durationSec) : null;
+
+      const rawPillar = post.experimentMeta?.pillar ?? post.pillar ?? null;
+      const pillar = (typeof rawPillar === 'string' && rawPillar.trim()) ? rawPillar.trim() : null;
+
+      const rawHook = post.experimentMeta?.hookFormulaId ?? post.hookFormulaId ?? null;
+      const hookFormulaId = (typeof rawHook === 'string' && rawHook.trim()) ? rawHook.trim() : null;
 
       return {
         post,
         format,
         isMeasured,
-        srr
+        srr,
+        sharesPerReach,
+        likesPerReach,
+        retentionRatio,
+        pillar,
+        hookFormulaId
       };
     });
 
@@ -163,6 +370,30 @@ class ExperimentService {
       byFormat[fmt] = this._aggregateGroup(formatItems);
     }
 
+    // Desglose por pilar
+    const byPillar = {};
+    const pillarGroups = new Map();
+    for (const item of enriched) {
+      if (!item.pillar) continue;
+      if (!pillarGroups.has(item.pillar)) pillarGroups.set(item.pillar, []);
+      pillarGroups.get(item.pillar).push(item);
+    }
+    for (const [pillarKey, items] of pillarGroups.entries()) {
+      byPillar[pillarKey] = this._aggregateGroup(items);
+    }
+
+    // Desglose por fórmula de gancho
+    const byHookFormula = {};
+    const hookGroups = new Map();
+    for (const item of enriched) {
+      if (!item.hookFormulaId) continue;
+      if (!hookGroups.has(item.hookFormulaId)) hookGroups.set(item.hookFormulaId, []);
+      hookGroups.get(item.hookFormulaId).push(item);
+    }
+    for (const [hookKey, items] of hookGroups.entries()) {
+      byHookFormula[hookKey] = this._aggregateGroup(items);
+    }
+
     // Resumen global
     const globalSummary = this._aggregateGroup(enriched);
 
@@ -171,8 +402,15 @@ class ExperimentService {
       id: e.post.id,
       format: e.format,
       hypothesis: e.post.hypothesis || null,
+      experimentMeta: e.post.experimentMeta || null,
       metrics: e.post.metrics || null,
       srr: e.srr,
+      sharesPerReach: e.sharesPerReach,
+      likesPerReach: e.likesPerReach,
+      retentionRatio: e.retentionRatio,
+      outlierMultiple: e.isMeasured
+        ? this.calculateOutlierMultiple(e.post.metrics?.reach, globalSummary.medianReach)
+        : null,
       status: e.isMeasured ? 'measured' : 'pending_metrics',
       briefing: e.post.briefing || null,
       timestamp: e.post.timestamp || null,
@@ -183,6 +421,8 @@ class ExperimentService {
       summary: globalSummary,
       global: globalSummary,
       byFormat,
+      byPillar,
+      byHookFormula,
       posts: detailedPosts
     };
   }

@@ -1,5 +1,25 @@
 # Decisiones del espacio de trabajo
 
+## D-031 — Capacidades de Crecimiento Instagram (`IG-GROWTH-001`) y cierre de brechas operativas (11 de diciembre de 2026)
+
+1. Bucle de Insights, Snapshots y Auditoría Multi-Señal:
+   - `backend/automation/instagramPublisher.js`: migrado `getMediaInsights()` de `impressions` (deprecado) a `views,reach,saved,shares,likes,comments,total_interactions` + consulta opcional no bloqueante de retención para Reels (`ig_reels_avg_watch_time`, `ig_reels_video_view_total_time`, `reels_skip_rate`), pasando el token por cabecera `Authorization: Bearer` (sin query string) y sanitizando errores.
+   - `backend/services/postService.js`: persistencia de `experimentMeta` y de instantáneas temporales `metricsSnapshots` (`24h`, `72h`, `7d`, `14d`, `manual`).
+   - `backend/services/experimentService.js` y `backend/services/contentMemoryService.js`: añadidas calculadoras seguras `Sends/Reach`, `Likes/Reach`, `RetentionRatio`, `OutlierMultiple`, desglose `byPillar`/`byHookFormula`, `topPerformers`/`bottomPerformers` (top 3 / bottom 3) y guarda de muestra mínima (`minSampleSize = 4`) inyectada en el planificador semanal.
+   - `backend/automation/scheduler.js`: cron de sincronización de Insights cada 6 horas (`syncPublishedMetrics`), corrección `PUB-002` (`tryClaimApprovalPublish`/`claimed` y liberación de claim en éxito parcial) y guarda `SCHED-002` (no planificar semanalmente por cron con autopiloto apagado).
+   - `backend/services/agroDataService.js` y `backend/services/agroImageService.js`: cálculo de variación diaria de precios (`▲/▼ €/kg`) y pregunta interactiva en `price-story`.
+2. Orquestación, Growth Studio API y Remotion Frame 0:
+   - `backend/core/AgentOrchestrator.js`, `backend/agents/Agent.js` y `backend/services/instagramSkillsService.js`: propagación real de `instagramSkill` hasta `forAgent()` (`UI-001`), persistencia de `experimentMeta` (ignorando el centinela `'auto'`), y verificación de `videoProvider` (`MEDIA-001`).
+   - `backend/routes/instagram.js` y `backend/server.js`: nuevos endpoints en modo estrictamente borrador/análisis (`POST /api/instagram/hook-variants`, `/repurpose`, `/profile-audit`, `/engage-draft` con `Object.hasOwn` y candado `drafting`), `GET /api/experiments/audit`, allowlist estricta en `/metrics/import` y candado `409` en `/api/experiments/sync`.
+   - `video-engine/src/SwarmReel.tsx`: gancho visible desde el frame 0 en la escena inicial y zona segura 9:16 de Instagram Reels (`IG_SAFE_ZONE`).
+3. Interfaz de Usuario (`frontend/index.html`, `frontend/js/app.js`, `frontend/css/styles.css`):
+   - Panel **Métricas & Memoria** actualizado con KPIs multi-señal, Top 3 / Bottom 3, desgloses por formato/pilar/gancho e importación manual ampliada (preservando `null` vs `0`).
+   - Nuevo modal accesible **Growth Studio IG** con 4 pestañas (A/B de Ganchos, Repurpose Agro, Auditoría de Perfil y Respuestas Asistidas solo borrador).
+4. Verificación y revisión independiente:
+   - Revisión independiente de QA (`qa-reviewer`) y Seguridad (`security-reviewer`) completadas; todos los hallazgos medios y bajos corregidos con pruebas de regresión.
+   - **261/261** pruebas backend pasando (`npm test`), `node --check frontend/js/app.js` OK, `tsc --noEmit` en `video-engine` OK y `git diff --check` limpio. Sin publicación automática ni despliegue.
+
+
 ## D-030 — Validación real satisfactoria de Poe (`gemini-omni-1.2-flash`) + Remotion (11 de diciembre de 2026)
 
 Con autorización explícita de Luis tras cerrar `POE-CAUSE-001`, se ejecutó una única generación controlada (`0295dc81-200b-4138-9ed4-a6e49a04fce2`) conservando el registro de `2c3ab509-a366-4fc6-9bee-c72d9139c461`.

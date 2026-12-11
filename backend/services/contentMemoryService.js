@@ -36,9 +36,45 @@ class ContentMemoryService {
       totalHistoricalPosts: allPosts.length,
       recentCoveredTopics: coveredTopics,
       topPerformer: analysis?.summary?.topPerformer || null,
+      topPerformers: analysis?.summary?.topPerformers || [],
+      bottomPerformers: analysis?.summary?.bottomPerformers || [],
       byFormat: analysis?.byFormat || {},
+      byPillar: analysis?.byPillar || {},
+      byHookFormula: analysis?.byHookFormula || {},
       summary: analysis?.summary || {}
     };
+  }
+
+  _formatGroupBreakdown(groupMap, label) {
+    const entries = Object.entries(groupMap || {})
+      .filter(([, stats]) => stats && stats.measuredPosts > 0);
+    if (entries.length === 0) return '';
+
+    const ranked = [...entries].sort(([, a], [, b]) => {
+      const aSrr = typeof a.averageSRR === 'number' ? a.averageSRR : -1;
+      const bSrr = typeof b.averageSRR === 'number' ? b.averageSRR : -1;
+      if (bSrr !== aSrr) return bSrr - aSrr;
+      const aReach = typeof a.averageReach === 'number' ? a.averageReach : -1;
+      const bReach = typeof b.averageReach === 'number' ? b.averageReach : -1;
+      return bReach - aReach;
+    });
+
+    let section = `\nDESGLOSE POR ${label} (ordenado de mejor a peor rendimiento):\n`;
+    ranked.forEach(([key, stats], idx) => {
+      const srrLabel = stats.averageSRR !== null && stats.averageSRR !== undefined ? `${stats.averageSRR}%` : 'N/A';
+      const sharesLabel = stats.averageSharesPerReach !== null && stats.averageSharesPerReach !== undefined ? `${stats.averageSharesPerReach}%` : 'N/A';
+      const reachLabel = stats.averageReach !== null && stats.averageReach !== undefined ? `${stats.averageReach}` : 'N/A';
+      const sampleTag = stats.minSampleReached ? 'muestra suficiente' : `muestra baja: ${stats.measuredPosts}/${stats.minSampleSize || 4}`;
+      section += `${idx + 1}. ${key}: SRR medio=${srrLabel} | Shares/Reach=${sharesLabel} | Reach medio=${reachLabel} (${sampleTag})\n`;
+    });
+
+    if (ranked.length >= 2) {
+      const best = ranked[0][0];
+      const worst = ranked[ranked.length - 1][0];
+      section += `   -> Mejor ${label.toLowerCase()}: "${best}" | Peor ${label.toLowerCase()}: "${worst}"\n`;
+    }
+
+    return section;
   }
 
   /**
@@ -47,6 +83,11 @@ class ContentMemoryService {
    */
   formatMemoryForPlanner() {
     const memory = this.getRecentMemory(20);
+    const summary = memory.summary || {};
+    const measuredPosts = Number(summary.measuredPosts || 0);
+    const minSampleSize = Number(summary.minSampleSize || 4);
+    const minSampleReached = Boolean(summary.minSampleReached ?? (measuredPosts >= minSampleSize));
+
     let out = '\n=== MEMORIA DE CONTENIDO AYER Y HOY (ANTI-REPETICIÓN Y RENDIMIENTO) ===\n';
 
     if (memory.recentCoveredTopics.length > 0) {
@@ -59,13 +100,45 @@ class ContentMemoryService {
       out += 'No hay contenidos previos registrados en la memoria local.\n';
     }
 
-    if (memory.topPerformer) {
-      out += `\nPUBLICACIÓN CON MEJOR RENDIMIENTO HISTÓRICO:
-- Formato: ${memory.topPerformer.format}
-- Save-to-Reach Ratio (SRR): ${memory.topPerformer.srr}%
-- Ángulo: ${memory.topPerformer.hypothesis?.angle || 'N/A'}
-- Lección: Los usuarios valoran este formato y ángulo; crea variaciones o temas complementarios sin repetir el mismo problema.\n`;
+    if (!minSampleReached) {
+      out += `\nADVERTENCIA DE MUESTRA INSUFICIENTE (${measuredPosts}/${minSampleSize} posts medidos):
+- Aún no se ha alcanzado el mínimo de ${minSampleSize} publicaciones con métricas reales.
+- NO apliques reglas rígidas de optimización ni descartes formatos/pilares todavía; prioriza exploración equilibrada para reunir evidencia.\n`;
+    } else {
+      if (Array.isArray(memory.topPerformers) && memory.topPerformers.length > 0) {
+        out += `\nTOP 3 PUBLICACIONES GANADORAS (EVIDENCIA REAL, n=${measuredPosts}):\n`;
+        memory.topPerformers.slice(0, 3).forEach((p, i) => {
+          const srrTxt = p.srr !== null && p.srr !== undefined ? `${p.srr}%` : 'N/A';
+          const sharesTxt = p.sharesPerReach !== null && p.sharesPerReach !== undefined ? `${p.sharesPerReach}%` : 'N/A';
+          const angleTxt = p.hypothesis?.angle || p.pillar || 'N/A';
+          const hookTxt = p.hookFormulaId ? ` | Gancho: ${p.hookFormulaId}` : '';
+          const briefTxt = p.briefing ? String(p.briefing).replace(/\n/g, ' ').substring(0, 80) : p.id;
+          out += `${i + 1}. [${p.format}] SRR=${srrTxt} | Shares/Reach=${sharesTxt} | Reach=${p.reach ?? 'N/A'} | Pilar/Ángulo=${angleTxt}${hookTxt} — ${briefTxt}\n`;
+        });
+      }
+
+      if (Array.isArray(memory.bottomPerformers) && memory.bottomPerformers.length > 0) {
+        out += `\nBOTTOM 3 PUBLICACIONES CON PEOR RENDIMIENTO (EVITAR REPETIR PATRÓN):\n`;
+        memory.bottomPerformers.slice(0, 3).forEach((p, i) => {
+          const srrTxt = p.srr !== null && p.srr !== undefined ? `${p.srr}%` : 'N/A';
+          const sharesTxt = p.sharesPerReach !== null && p.sharesPerReach !== undefined ? `${p.sharesPerReach}%` : 'N/A';
+          const angleTxt = p.hypothesis?.angle || p.pillar || 'N/A';
+          const hookTxt = p.hookFormulaId ? ` | Gancho: ${p.hookFormulaId}` : '';
+          const briefTxt = p.briefing ? String(p.briefing).replace(/\n/g, ' ').substring(0, 80) : p.id;
+          out += `${i + 1}. [${p.format}] SRR=${srrTxt} | Shares/Reach=${sharesTxt} | Reach=${p.reach ?? 'N/A'} | Pilar/Ángulo=${angleTxt}${hookTxt} — ${briefTxt}\n`;
+        });
+      }
+
+      out += `\nREGLAS DE OPTIMIZACIÓN BASADAS EN EVIDENCIA (n=${measuredPosts} >= ${minSampleSize}):
+- Replica las mecánicas de retención, formato y utilidad práctica del TOP 3 con temas nuevos y sin clonar el mismo ángulo.
+- Evita repetir la estructura o enfoque de los contenidos del BOTTOM 3 salvo que propongas una hipótesis explícita de mejora.\n`;
     }
+
+    const pillarBreakdown = this._formatGroupBreakdown(memory.byPillar, 'PILARES');
+    if (pillarBreakdown) out += pillarBreakdown;
+
+    const hookBreakdown = this._formatGroupBreakdown(memory.byHookFormula, 'FÓRMULAS DE GANCHO');
+    if (hookBreakdown) out += hookBreakdown;
 
     out += `\nDIRECTRICES DE INNOVACIÓN EDITORIAL:
 1. Explora nuevos dolores del agricultor (gestión de cuadrillas, cuaderno de campo digital, fertirriego eficiente, inspecciones, control de costes en campaña).
@@ -107,4 +180,6 @@ Devuelve un resumen muy concreto de 4-5 puntos clave con hechos verificables y �
   }
 }
 
-module.exports = new ContentMemoryService();
+const defaultContentMemoryService = new ContentMemoryService();
+defaultContentMemoryService.ContentMemoryService = ContentMemoryService;
+module.exports = defaultContentMemoryService;

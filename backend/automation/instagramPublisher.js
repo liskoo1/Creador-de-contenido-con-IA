@@ -402,11 +402,35 @@ class InstagramPublisher {
   }
 
   /**
+   * Extrae un valor numérico de una entrada de Insights de Meta Graph API.
+   * Preserva 0 legítimo y devuelve null si el valor no existe o no es finito.
+   */
+  _extractInsightValue(item) {
+    if (!item || typeof item !== 'object') return null;
+    let raw = null;
+
+    if (Array.isArray(item.values) && item.values.length > 0) {
+      const v = item.values[0]?.value;
+      if (v !== undefined && v !== null) raw = v;
+    } else if (item.total_value && typeof item.total_value === 'object') {
+      const v = item.total_value.value;
+      if (v !== undefined && v !== null) raw = v;
+    } else if (item.value !== undefined && item.value !== null) {
+      raw = item.value;
+    }
+
+    if (raw === null) return null;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+  }
+
+  /**
    * Obtiene los Insights de una publicación en Instagram Graph API v25.0.
    * @param {string} mediaId - ID de la publicación en Meta/Instagram.
+   * @param {object} [options] - Opciones adicionales ({ mediaType }).
    * @returns {Promise<object>} - Resultado con métricas o indicador de mock/error.
    */
-  async getMediaInsights(mediaId) {
+  async getMediaInsights(mediaId, { mediaType } = {}) {
     const accessToken = process.env.INSTAGRAM_ACCESS_TOKEN;
 
     if (!accessToken) {
@@ -428,9 +452,12 @@ class InstagramPublisher {
     try {
       const isIgToken = accessToken.startsWith('IG');
       const baseUrl = isIgToken ? 'https://graph.instagram.com' : 'https://graph.facebook.com';
-      const url = `${baseUrl}/v25.0/${mediaId}/insights?metric=impressions,reach,saved,total_interactions&access_token=${accessToken}`;
+      const safeMediaId = encodeURIComponent(String(mediaId));
+      const baseMetrics = 'views,reach,saved,shares,likes,comments,total_interactions';
+      const url = `${baseUrl}/v25.0/${safeMediaId}/insights?metric=${baseMetrics}`;
+      const authHeaders = { headers: { Authorization: `Bearer ${accessToken}` } };
 
-      const response = await fetch(url);
+      const response = await fetch(url, authHeaders);
       const data = await response.json();
 
       if (data.error) {
@@ -440,34 +467,60 @@ class InstagramPublisher {
         };
       }
 
-      // Estructura base con valores null para métricas no disponibles
+      // Estructura base normalizada con valores null para métricas ausentes
       const metrics = {
+        views: null,
         impressions: null,
         reach: null,
         saved: null,
-        total_interactions: null
+        shares: null,
+        likes: null,
+        comments: null,
+        total_interactions: null,
+        avg_watch_time: null,
+        total_watch_time: null,
+        skip_rate: null
       };
 
       if (Array.isArray(data.data)) {
         for (const item of data.data) {
           if (!item || !item.name) continue;
-          let val = null;
+          metrics[item.name] = this._extractInsightValue(item);
+        }
+      }
 
-          if (Array.isArray(item.values) && item.values.length > 0) {
-            const v = item.values[0]?.value;
-            if (v !== undefined && v !== null) val = Number(v);
-          } else if (item.total_value && typeof item.total_value === 'object') {
-            const v = item.total_value.value;
-            if (v !== undefined && v !== null) val = Number(v);
-          } else if (item.value !== undefined && item.value !== null) {
-            val = Number(item.value);
-          }
+      // Consulta adicional opcional para métricas de retención en Reels / Vídeo
+      const normalizedType = String(mediaType || '').trim().toLowerCase();
+      if (normalizedType === 'reel' || normalizedType === 'video') {
+        try {
+          const reelMetrics = 'ig_reels_avg_watch_time,ig_reels_video_view_total_time,reels_skip_rate';
+          const reelUrl = `${baseUrl}/v25.0/${safeMediaId}/insights?metric=${reelMetrics}`;
+          const reelResponse = await fetch(reelUrl, authHeaders);
+          const reelData = await reelResponse.json();
 
-          if (val !== null && !Number.isNaN(val)) {
-            metrics[item.name] = val;
-          } else {
-            metrics[item.name] = null;
+          if (!reelData.error && Array.isArray(reelData.data)) {
+            const reelKeyMap = {
+              ig_reels_avg_watch_time: 'avg_watch_time',
+              ig_reels_video_view_total_time: 'total_watch_time',
+              reels_skip_rate: 'skip_rate',
+              avg_watch_time: 'avg_watch_time',
+              total_watch_time: 'total_watch_time',
+              skip_rate: 'skip_rate'
+            };
+
+            for (const item of reelData.data) {
+              if (!item || !item.name) continue;
+              const targetKey = reelKeyMap[item.name];
+              if (targetKey) {
+                metrics[targetKey] = this._extractInsightValue(item);
+              }
+            }
+          } else if (reelData.error) {
+            console.warn(`[Instagram] Métricas de retención no disponibles para ${safeMediaId}: ${reelData.error.message}`);
           }
+        } catch (reelErr) {
+          const safeReelMsg = String(reelErr?.message || 'Error de red').replace(/access_token=[^&\s]+/gi, 'access_token=[REDACTED]');
+          console.warn(`[Instagram] Error opcional consultando métricas de retención para ${safeMediaId}:`, safeReelMsg);
         }
       }
 
@@ -477,10 +530,11 @@ class InstagramPublisher {
         metrics
       };
     } catch (error) {
-      console.error('[Instagram] Error consultando insights:', error.message);
+      const safeErrMsg = String(error?.message || 'Error consultando insights').replace(/access_token=[^&\s]+/gi, 'access_token=[REDACTED]');
+      console.error('[Instagram] Error consultando insights:', safeErrMsg);
       return {
         success: false,
-        error: error.message
+        error: safeErrMsg
       };
     }
   }

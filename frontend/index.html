@@ -137,7 +137,7 @@
             <div class="sidebar-header" style="margin-top:15px">
                 <h2>Estrategia Instagram</h2>
             </div>
-            <select id="instagram-skill-select" style="width:100%; background:var(--surface); color:var(--text); border:1px solid var(--border); padding:8px; border-radius:6px; font-size:0.8rem; margin-bottom:6px;">
+            <select id="instagram-skill-select" class="sidebar-select" aria-label="Estrategia Instagram">
                 <option value="auto">🎯 Automático (según formato)</option>
                 <option value="ig-carousel">📑 Carrusel educativo (4:5 / 1:1)</option>
                 <option value="ig-reel">🎬 Guion de Reel táctico (9:16)</option>
@@ -146,6 +146,14 @@
                 <option value="ig-human">🤝 Humanizar tono y cercanía</option>
                 <option value="ig-repurpose">♻️ Reutilizar contenido</option>
                 <option value="ig-audit">📊 Analizar resultados y métricas</option>
+            </select>
+            <select id="agro-pillar-select" class="sidebar-select" aria-label="Pilar agrícola opcional">
+                <option value="auto">🌾 Pilar: Automático</option>
+                <option value="fitosanitarios">🧪 Fitosanitarios</option>
+                <option value="mercados-subastas">📈 Mercados y Subastas</option>
+                <option value="costes-albaranes">🧾 Costes y Albaranes</option>
+                <option value="juridico">⚖️ Jurídico / Normativa</option>
+                <option value="tecnico">🛠️ Técnico / Campo</option>
             </select>
             <button class="hub-btn" onclick="openCaptionReviewerModal()" style="border-color:#b388ff; color:#b388ff; width:100%; font-size:0.75rem; padding:6px; margin-bottom:8px;">🔍 REVISAR TEXTO IG</button>
             <div class="status-panel">
@@ -175,6 +183,7 @@
                     <div class="autopilot-status" id="autopilot-status">Sistema en espera</div>
                 </div>
                 <div class="autopilot-right">
+                    <button class="autopilot-btn autopilot-btn-growth" id="growth-studio-btn" onclick="openGrowthStudioModal()">🚀 GROWTH STUDIO IG</button>
                     <button class="autopilot-btn" id="experiments-btn" onclick="openExperimentsModal()">📊 MÉTRICAS & MEMORIA</button>
                     <button class="autopilot-btn" id="calendar-btn" onclick="openCalendar()">📅 CALENDARIO</button>
                     <button class="autopilot-btn" id="force-plan-btn" onclick="forceWeeklyPlan()">⚡ PLAN SEMANAL IA</button>
@@ -191,6 +200,10 @@
 
             <!-- Tactical Command Bar (Al final para layout pro) -->
             <header class="command-bar glass">
+                <div id="active-hook-chip" class="active-hook-chip" style="display:none">
+                    <span id="active-hook-chip-text">🎯 Experimento A/B activo</span>
+                    <button type="button" onclick="clearSelectedHookVariant()" aria-label="Quitar gancho A/B" title="Quitar gancho A/B">×</button>
+                </div>
                 <div id="ref-preview-container" class="ref-preview-container" style="display:none">
                     <!-- Las miniaturas se generarán dinámicamente aquí -->
                 </div>
@@ -401,76 +414,312 @@
 
 
     <!-- Modal: Métricas, Experimentos y Memoria -->
-    <div id="experiments-modal" class="modal-overlay">
-        <div class="modal-content" style="max-width: 900px; width: 95%; max-height: 85vh; overflow-y: auto;">
+    <div id="experiments-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="experiments-modal-title">
+        <div class="modal-content exp-modal-content">
             <div class="modal-header">
-                <h2>📊 MÉTRICAS, EXPERIMENTOS & MEMORIA HISTÓRICA</h2>
-                <button class="close-modal" onclick="closeExperimentsModal()">×</button>
+                <h2 id="experiments-modal-title">📊 MÉTRICAS MULTI-SEÑAL, EXPERIMENTOS & MEMORIA</h2>
+                <button class="close-modal" onclick="closeExperimentsModal()" aria-label="Cerrar métricas y memoria">×</button>
             </div>
-            <div style="padding: 10px 0;">
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 20px;">
-                    <div style="background: var(--surface); padding: 12px; border-radius: 8px; border: 1px solid var(--border);">
-                        <span style="font-size:0.75rem; color: var(--text-dim);">PUBLICACIONES TOTALES</span>
-                        <div id="exp-total-posts" style="font-size: 1.5rem; font-weight: bold; color: var(--accent);">-</div>
+            <div class="exp-modal-body">
+                <div id="exp-sample-warning" class="exp-warning-banner" style="display:none;"></div>
+
+                <div class="exp-kpi-grid">
+                    <div class="exp-kpi-card">
+                        <span class="exp-kpi-label">Views (Mediana)</span>
+                        <div id="exp-median-views" class="exp-kpi-value" style="color: var(--accent);">-</div>
+                        <div class="exp-kpi-sub">Visualizaciones medianas</div>
                     </div>
-                    <div style="background: var(--surface); padding: 12px; border-radius: 8px; border: 1px solid var(--border);">
-                        <span style="font-size:0.75rem; color: var(--text-dim);">POSTS MEDIDOS</span>
-                        <div id="exp-measured-posts" style="font-size: 1.5rem; font-weight: bold; color: #00e676;">-</div>
+                    <div class="exp-kpi-card">
+                        <span class="exp-kpi-label">Reach (Mediana)</span>
+                        <div id="exp-median-reach" class="exp-kpi-value" style="color: var(--agro-green);">-</div>
+                        <div id="exp-avg-reach-sub" class="exp-kpi-sub">Media: -</div>
                     </div>
-                    <div style="background: var(--surface); padding: 12px; border-radius: 8px; border: 1px solid var(--border);">
-                        <span style="font-size:0.75rem; color: var(--text-dim);">ALCANCE MEDIO (REACH)</span>
-                        <div id="exp-avg-reach" style="font-size: 1.5rem; font-weight: bold;">-</div>
+                    <div class="exp-kpi-card">
+                        <span class="exp-kpi-label">SRR % (Guardados/Alcance)</span>
+                        <div id="exp-avg-srr" class="exp-kpi-value" style="color: var(--agro-amber);">-</div>
+                        <div id="exp-avg-saved-sub" class="exp-kpi-sub">Guardados medios: -</div>
                     </div>
-                    <div style="background: var(--surface); padding: 12px; border-radius: 8px; border: 1px solid var(--border);">
-                        <span style="font-size:0.75rem; color: var(--text-dim);">SRR MEDIO (GUARDADOS/ALCANCE)</span>
-                        <div id="exp-avg-srr" style="font-size: 1.5rem; font-weight: bold; color: #ff9100;">-</div>
+                    <div class="exp-kpi-card">
+                        <span class="exp-kpi-label">Sends/Reach % (Compartidos)</span>
+                        <div id="exp-shares-reach" class="exp-kpi-value" style="color: var(--agro-purple);">-</div>
+                        <div id="exp-likes-reach-sub" class="exp-kpi-sub">Likes/Reach: -</div>
                     </div>
                 </div>
 
-                <div id="top-performer-box" style="background: rgba(0, 230, 118, 0.08); border: 1px solid #00e676; border-radius: 8px; padding: 14px; margin-bottom: 20px;">
-                    <h3 style="color: #00e676; margin: 0 0 6px 0; font-size: 0.95rem;">🏆 MEJOR CONTENIDO HISTÓRICO</h3>
-                    <div id="top-performer-detail" style="font-size: 0.85rem; color: var(--text);">Cargando rendimiento histórico...</div>
+                <div class="exp-meta-strip">
+                    <span>Publicaciones totales: <b id="exp-total-posts">-</b></span>
+                    <span>Medidos: <b id="exp-measured-posts" style="color:var(--agro-green);">-</b></span>
+                    <span>Pendientes de métricas: <b id="exp-pending-posts" style="color:var(--agro-amber);">-</b></span>
                 </div>
 
-                <h3 style="font-size: 1rem; margin-bottom: 8px;">🧠 Memoria de Contenidos Recientes (Anti-repetición)</h3>
-                <div id="memory-topics-list" style="background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; max-height: 180px; overflow-y: auto; font-size: 0.82rem; margin-bottom: 20px;">
-                    Cargando memoria...
+                <div class="exp-performers-grid">
+                    <div class="exp-performer-box top">
+                        <h3>🏆 TOP 3 GANADORES</h3>
+                        <div id="exp-top-performers">Cargando ganadores...</div>
+                    </div>
+                    <div class="exp-performer-box bottom">
+                        <h3>⚠️ BOTTOM 3 A EVITAR</h3>
+                        <div id="exp-bottom-performers">Cargando análisis...</div>
+                    </div>
                 </div>
 
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                    <h3 style="font-size: 1rem; margin: 0;">Historial de Posts & Experimentos</h3>
-                    <button class="hub-btn" onclick="syncAllMetrics()" style="font-size: 0.8rem; padding: 6px 12px;">🔄 SINCRONIZAR MÉTRICAS IG</button>
+                <div class="exp-breakdown-grid">
+                    <div class="exp-breakdown-card">
+                        <h4>📐 Por Formato</h4>
+                        <div id="exp-by-format"><span style="color:var(--text-dim); font-size:0.78rem;">Sin datos aún</span></div>
+                    </div>
+                    <div class="exp-breakdown-card">
+                        <h4>🌾 Por Pilar</h4>
+                        <div id="exp-by-pillar"><span style="color:var(--text-dim); font-size:0.78rem;">Sin datos aún</span></div>
+                    </div>
+                    <div class="exp-breakdown-card">
+                        <h4>🎯 Por Fórmula de Gancho</h4>
+                        <div id="exp-by-hook"><span style="color:var(--text-dim); font-size:0.78rem;">Sin datos aún</span></div>
+                    </div>
                 </div>
-                <div id="experiments-table-container" style="max-height: 250px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px;">
-                    <table style="width: 100%; border-collapse: collapse; font-size: 0.8rem;">
-                        <thead style="background: var(--surface); position: sticky; top: 0;">
-                            <tr style="text-align: left; border-bottom: 1px solid var(--border);">
-                                <th style="padding: 8px;">Fecha / ID</th>
-                                <th style="padding: 8px;">Formato</th>
-                                <th style="padding: 8px;">Ángulo / Concepto</th>
-                                <th style="padding: 8px;">Alcance</th>
-                                <th style="padding: 8px;">Guardados</th>
-                                <th style="padding: 8px;">SRR</th>
-                                <th style="padding: 8px;">Acción</th>
-                            </tr>
-                        </thead>
-                        <tbody id="experiments-tbody">
-                            <tr><td colspan="7" style="padding: 12px; text-align: center;">Cargando...</td></tr>
-                        </tbody>
-                    </table>
+
+                <!-- Panel de importación manual de métricas por post -->
+                <div id="metrics-import-panel" class="metrics-import-panel" style="display:none;">
+                    <div class="metrics-import-header">
+                        <h4 id="metrics-import-title">📥 Importar métricas manuales</h4>
+                        <button type="button" class="hub-btn" onclick="closeManualMetricsForm()">CERRAR</button>
+                    </div>
+                    <input type="hidden" id="metrics-import-post-id">
+                    <p style="font-size:0.74rem; color:var(--text-dim); margin-bottom:10px;">
+                        Deja en blanco las métricas que no conozcas (se guardarán como <code>null</code>, nunca como 0).
+                    </p>
+                    <div class="metrics-import-grid">
+                        <div class="metrics-import-field">
+                            <label for="mi-views">Views</label>
+                            <input type="number" id="mi-views" min="0" step="1" placeholder="vacío = null">
+                        </div>
+                        <div class="metrics-import-field">
+                            <label for="mi-reach">Reach</label>
+                            <input type="number" id="mi-reach" min="0" step="1" placeholder="vacío = null">
+                        </div>
+                        <div class="metrics-import-field">
+                            <label for="mi-saved">Saved (Guardados)</label>
+                            <input type="number" id="mi-saved" min="0" step="1" placeholder="vacío = null">
+                        </div>
+                        <div class="metrics-import-field">
+                            <label for="mi-shares">Shares (Compartidos)</label>
+                            <input type="number" id="mi-shares" min="0" step="1" placeholder="vacío = null">
+                        </div>
+                        <div class="metrics-import-field">
+                            <label for="mi-likes">Likes</label>
+                            <input type="number" id="mi-likes" min="0" step="1" placeholder="vacío = null">
+                        </div>
+                        <div class="metrics-import-field">
+                            <label for="mi-comments">Comments</label>
+                            <input type="number" id="mi-comments" min="0" step="1" placeholder="vacío = null">
+                        </div>
+                        <div class="metrics-import-field">
+                            <label for="mi-follows">Follows</label>
+                            <input type="number" id="mi-follows" min="0" step="1" placeholder="vacío = null">
+                        </div>
+                        <div class="metrics-import-field">
+                            <label for="mi-avg-watch-time">Avg Watch Time (s)</label>
+                            <input type="number" id="mi-avg-watch-time" min="0" step="0.1" placeholder="ej: 8.5">
+                        </div>
+                        <div class="metrics-import-field">
+                            <label for="mi-total-interactions">Total Interactions</label>
+                            <input type="number" id="mi-total-interactions" min="0" step="1" placeholder="vacío = null">
+                        </div>
+                    </div>
+                    <div class="metrics-import-actions">
+                        <span id="metrics-import-status" style="font-size:0.75rem; color:var(--text-dim);"></span>
+                        <div style="display:flex; gap:8px;">
+                            <button type="button" class="hub-btn" onclick="closeManualMetricsForm()">CANCELAR</button>
+                            <button type="button" id="metrics-import-save-btn" class="primary-btn" onclick="submitManualMetrics()">💾 GUARDAR MÉTRICAS</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <h3 style="font-size: 0.95rem; margin-bottom: 8px;">🧠 Memoria de Contenidos Recientes (Anti-repetición)</h3>
+                    <div id="memory-topics-list" style="background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 12px; max-height: 160px; overflow-y: auto; font-size: 0.82rem;">
+                        Cargando memoria...
+                    </div>
+                </div>
+
+                <div>
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; flex-wrap: wrap;">
+                        <h3 style="font-size: 0.95rem; margin: 0;">Historial de Posts & Experimentos</h3>
+                        <button class="hub-btn" onclick="syncAllMetrics()" style="font-size: 0.78rem; padding: 6px 12px;">🔄 SINCRONIZAR MÉTRICAS IG</button>
+                    </div>
+                    <div id="experiments-table-container" style="max-height: 270px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px;">
+                        <table style="width: 100%; border-collapse: collapse; font-size: 0.78rem;">
+                            <thead style="background: #101217; position: sticky; top: 0; z-index: 2;">
+                                <tr style="text-align: left; border-bottom: 1px solid var(--border);">
+                                    <th style="padding: 8px;">Fecha / ID</th>
+                                    <th style="padding: 8px;">Formato / Pilar</th>
+                                    <th style="padding: 8px;">Concepto / Gancho</th>
+                                    <th style="padding: 8px;">Views</th>
+                                    <th style="padding: 8px;">Reach</th>
+                                    <th style="padding: 8px;">SRR</th>
+                                    <th style="padding: 8px;">Sends/R</th>
+                                    <th style="padding: 8px;">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="experiments-tbody">
+                                <tr><td colspan="8" style="padding: 12px; text-align: center;">Cargando...</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Growth Studio IG -->
+    <div id="growth-studio-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="growth-studio-title">
+        <div class="modal-content growth-modal-content">
+            <div class="modal-header">
+                <h2 id="growth-studio-title">🚀 GROWTH STUDIO IG — HELPMEAGRO</h2>
+                <button class="close-modal" onclick="closeGrowthStudioModal()" aria-label="Cerrar Growth Studio IG">×</button>
+            </div>
+            <div class="growth-tabs" role="tablist" aria-label="Herramientas de Growth Studio IG">
+                <button type="button" class="growth-tab active" role="tab" id="gs-tab-hooks" aria-selected="true" aria-controls="gs-panel-hooks" onclick="switchGrowthTab('hooks')">🎯 A/B de Ganchos</button>
+                <button type="button" class="growth-tab" role="tab" id="gs-tab-repurpose" aria-selected="false" aria-controls="gs-panel-repurpose" onclick="switchGrowthTab('repurpose')">♻️ Repurpose Agro</button>
+                <button type="button" class="growth-tab" role="tab" id="gs-tab-profile" aria-selected="false" aria-controls="gs-panel-profile" onclick="switchGrowthTab('profile')">🪪 Auditoría de Perfil</button>
+                <button type="button" class="growth-tab" role="tab" id="gs-tab-engage" aria-selected="false" aria-controls="gs-panel-engage" onclick="switchGrowthTab('engage')">💬 Respuestas Asistidas</button>
+            </div>
+            <div class="growth-body">
+                <!-- Pestaña 1: A/B de Ganchos -->
+                <div id="gs-panel-hooks" class="growth-panel active" role="tabpanel" aria-labelledby="gs-tab-hooks">
+                    <div class="growth-field-row">
+                        <div class="growth-field" style="grid-column: span 2;">
+                            <label for="gs-hooks-topic">Tema o briefing agrícola</label>
+                            <input type="text" id="gs-hooks-topic" class="growth-input" placeholder="Ej: Cómo reducir mermas por plagas en invernadero sin pasarse de plazo de seguridad">
+                        </div>
+                        <div class="growth-field">
+                            <label for="gs-hooks-format">Formato objetivo</label>
+                            <select id="gs-hooks-format" class="growth-select">
+                                <option value="carousel">Carrusel</option>
+                                <option value="video">Reel / Vídeo</option>
+                                <option value="single">Post único</option>
+                                <option value="story">Stories</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="growth-actions">
+                        <button type="button" id="gs-hooks-btn" class="primary-btn" onclick="generateHookVariants()">⚡ GENERAR 2 VARIANTES</button>
+                        <span style="font-size:0.75rem; color:var(--text-dim);">Genera 2 ganchos con fórmula e hipótesis medible para test A/B.</span>
+                    </div>
+                    <div id="gs-hooks-status" class="growth-status"></div>
+                    <div id="gs-hooks-results" class="growth-variants-grid"></div>
+                </div>
+
+                <!-- Pestaña 2: Repurpose Agro -->
+                <div id="gs-panel-repurpose" class="growth-panel" role="tabpanel" aria-labelledby="gs-tab-repurpose">
+                    <div class="growth-field">
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                            <label for="gs-repurpose-source">Contenido origen (post, nota técnica, noticia o transcripción)</label>
+                            <button type="button" class="hub-btn" onclick="loadCurrentPostIntoRepurpose()">📥 CARGAR POST ACTUAL</button>
+                        </div>
+                        <textarea id="gs-repurpose-source" class="growth-textarea" rows="6" placeholder="Pega aquí un texto largo, artículo, post existente o pulsa 'Cargar post actual'..."></textarea>
+                    </div>
+                    <div class="growth-field-row">
+                        <div class="growth-field">
+                            <label for="gs-repurpose-type">Tipo de origen</label>
+                            <select id="gs-repurpose-type" class="growth-select">
+                                <option value="post">Post / Copy existente</option>
+                                <option value="article">Noticia / Artículo agro</option>
+                                <option value="notes">Notas de campo / Técnico</option>
+                                <option value="transcript">Transcripción de vídeo o audio</option>
+                            </select>
+                        </div>
+                        <div class="growth-field">
+                            <label>Formatos destino</label>
+                            <div class="growth-checkbox-group">
+                                <label class="growth-checkbox-label"><input type="checkbox" name="gs-repurpose-target" value="carousel" checked> Carrusel</label>
+                                <label class="growth-checkbox-label"><input type="checkbox" name="gs-repurpose-target" value="reel" checked> Reel</label>
+                                <label class="growth-checkbox-label"><input type="checkbox" name="gs-repurpose-target" value="story" checked> Story</label>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="growth-actions">
+                        <button type="button" id="gs-repurpose-btn" class="primary-btn" onclick="runRepurposeAgro()">♻️ ADAPTAR FORMATOS</button>
+                        <button type="button" class="hub-btn" onclick="copyGrowthOutput('gs-repurpose-output', this)">📋 COPIAR BORRADOR</button>
+                    </div>
+                    <div id="gs-repurpose-status" class="growth-status"></div>
+                    <div id="gs-repurpose-output" class="growth-output-box" style="display:none;"></div>
+                </div>
+
+                <!-- Pestaña 3: Auditoría de Perfil (ig-profile) -->
+                <div id="gs-panel-profile" class="growth-panel" role="tabpanel" aria-labelledby="gs-tab-profile">
+                    <div class="growth-field-row">
+                        <div class="growth-field">
+                            <label for="gs-profile-name">Nombre visible (Display Name)</label>
+                            <input type="text" id="gs-profile-name" class="growth-input" placeholder="Ej: HelpMeAgro | IA para Agricultores">
+                        </div>
+                        <div class="growth-field">
+                            <label for="gs-profile-highlights">Historias Destacadas (separadas por coma)</label>
+                            <input type="text" id="gs-profile-highlights" class="growth-input" placeholder="Ej: Precios, Fitos, App, Dudas, Casos">
+                        </div>
+                    </div>
+                    <div class="growth-field">
+                        <label for="gs-profile-bio">Bio actual</label>
+                        <textarea id="gs-profile-bio" class="growth-textarea" rows="3" placeholder="Pega la biografía actual de Instagram..."></textarea>
+                    </div>
+                    <div class="growth-field">
+                        <label>3 Posts Fijados actuales</label>
+                        <div class="growth-field-row">
+                            <input type="text" id="gs-profile-pin-1" class="growth-input" placeholder="Fijado 1 (ej: Presentación HelpMeAgro)">
+                            <input type="text" id="gs-profile-pin-2" class="growth-input" placeholder="Fijado 2 (ej: Guía fitosanitarios)">
+                            <input type="text" id="gs-profile-pin-3" class="growth-input" placeholder="Fijado 3 (ej: Subastas y precios)">
+                        </div>
+                    </div>
+                    <div class="growth-actions">
+                        <button type="button" id="gs-profile-btn" class="primary-btn" onclick="runProfileAudit()">🪪 AUDITAR PERFIL IG</button>
+                        <button type="button" class="hub-btn" onclick="copyGrowthOutput('gs-profile-output', this)">📋 COPIAR RECOMENDACIONES</button>
+                    </div>
+                    <div id="gs-profile-status" class="growth-status"></div>
+                    <div id="gs-profile-output" class="growth-output-box" style="display:none;"></div>
+                </div>
+
+                <!-- Pestaña 4: Respuestas Asistidas (ig-reply / ig-dm) -->
+                <div id="gs-panel-engage" class="growth-panel" role="tabpanel" aria-labelledby="gs-tab-engage">
+                    <div class="growth-draft-notice">
+                        🛡️ <b>SOLO BORRADOR SUPERVISADO:</b> Esta herramienta redacta propuestas de respuesta para que las revises y copies manualmente en Instagram. <b>No envía comentarios ni mensajes directos automáticamente.</b>
+                    </div>
+                    <div class="growth-field-row">
+                        <div class="growth-field">
+                            <label for="gs-engage-mode">Canal / Modo</label>
+                            <select id="gs-engage-mode" class="growth-select">
+                                <option value="reply">💬 Respuesta a comentario (ig-reply)</option>
+                                <option value="comment">🗨️ Comentario proactivo en otro perfil</option>
+                                <option value="dm">📩 Mensaje directo / DM (ig-dm)</option>
+                            </select>
+                        </div>
+                        <div class="growth-field">
+                            <label for="gs-engage-context">Contexto opcional (post o tema)</label>
+                            <input type="text" id="gs-engage-context" class="growth-input" placeholder="Ej: Post sobre precios de tomate en Almería">
+                        </div>
+                    </div>
+                    <div class="growth-field">
+                        <label for="gs-engage-incoming">Mensaje o comentario recibido</label>
+                        <textarea id="gs-engage-incoming" class="growth-textarea" rows="4" placeholder="Pega aquí el comentario o DM del agricultor o usuario..."></textarea>
+                    </div>
+                    <div class="growth-actions">
+                        <button type="button" id="gs-engage-btn" class="primary-btn" onclick="runEngageDraft()">✍️ GENERAR BORRADOR</button>
+                        <button type="button" class="hub-btn" onclick="copyGrowthOutput('gs-engage-output', this)">📋 COPIAR BORRADOR</button>
+                    </div>
+                    <div id="gs-engage-status" class="growth-status"></div>
+                    <div id="gs-engage-output" class="growth-output-box" style="display:none;"></div>
                 </div>
             </div>
         </div>
     </div>
 
     <!-- Modal: Revisor de Copy / Caption Instagram -->
-    <div id="caption-reviewer-modal" class="modal-overlay">
-        <div class="modal-content" style="max-width: 650px; width: 95%;">
+    <div id="caption-reviewer-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="caption-reviewer-title">
+        <div class="modal-content" style="max-width: 650px; width: 95%; height: auto;">
             <div class="modal-header">
-                <h2>🔍 REVISOR MECÁNICO DE TEXTO IG</h2>
-                <button class="close-modal" onclick="closeCaptionReviewerModal()">×</button>
+                <h2 id="caption-reviewer-title">🔍 REVISOR MECÁNICO DE TEXTO IG</h2>
+                <button class="close-modal" onclick="closeCaptionReviewerModal()" aria-label="Cerrar revisor de texto">×</button>
             </div>
-            <div style="padding: 15px 0;">
+            <div style="padding: 18px 24px;">
                 <p style="font-size: 0.85rem; color: var(--text-dim); margin-bottom: 10px;">
                     Pega tu texto y hashtags para comprobar longitud en tiempo real, conteo de etiquetas y advertencias antes de publicar.
                 </p>
@@ -488,6 +737,6 @@
         </div>
     </div>
 
-    <script src="js/app.js?v=20261120"></script>
+    <script src="js/app.js?v=20261211"></script>
 </body>
 </html>

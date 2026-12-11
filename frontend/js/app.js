@@ -7,6 +7,19 @@ let selectedEngine = 'remotion';
 let selectedImageModel = 'poe';
 let attachedImages = []; // Array de { path: string, url: string, mode: string }
 let audioFile = null; // Archivo de audio para audio-reel
+let selectedHookFormulaId = null;
+let selectedVariantGroup = null;
+let selectedVariantLabel = null;
+
+function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
 
 document.addEventListener('DOMContentLoaded', () => {
     loadKnowledge();
@@ -104,6 +117,72 @@ function setupEventListeners() {
 
     // Auto-Pilot Toggle
     document.getElementById('autopilot-toggle').addEventListener('change', toggleAutoPilot);
+
+    // Revisor de caption: listener único de estadísticas en vivo
+    const captionReviewInput = document.getElementById('caption-review-input');
+    if (captionReviewInput) {
+        captionReviewInput.addEventListener('input', updateCaptionStats);
+    }
+
+    // Accesibilidad: tecla Escape cierra cualquier modal abierto
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            closeTopOpenModal();
+        }
+    });
+
+    // Cerrar modales nuevos haciendo clic en el fondo (overlay)
+    ['growth-studio-modal', 'experiments-modal', 'caption-reviewer-modal', 'asset-preview-modal'].forEach(id => {
+        const modal = document.getElementById(id);
+        if (modal) {
+            modal.addEventListener('click', (e) => {
+                if (e.target === modal) {
+                    if (id === 'growth-studio-modal') closeGrowthStudioModal();
+                    else if (id === 'experiments-modal') closeExperimentsModal();
+                    else if (id === 'caption-reviewer-modal') closeCaptionReviewerModal();
+                    else if (id === 'asset-preview-modal') closeAssetPreview();
+                }
+            });
+        }
+    });
+
+    // Navegación por teclado entre pestañas de Growth Studio IG
+    const growthTabs = Array.from(document.querySelectorAll('.growth-tabs [role="tab"]'));
+    growthTabs.forEach((tab, idx) => {
+        tab.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                e.preventDefault();
+                const nextIdx = e.key === 'ArrowRight'
+                    ? (idx + 1) % growthTabs.length
+                    : (idx - 1 + growthTabs.length) % growthTabs.length;
+                const nextTab = growthTabs[nextIdx];
+                if (nextTab) {
+                    nextTab.focus();
+                    const tabKey = nextTab.id.replace('gs-tab-', '');
+                    switchGrowthTab(tabKey);
+                }
+            }
+        });
+    });
+}
+
+function closeTopOpenModal() {
+    const orderedClosers = [
+        { id: 'asset-preview-modal', fn: closeAssetPreview },
+        { id: 'caption-reviewer-modal', fn: closeCaptionReviewerModal },
+        { id: 'growth-studio-modal', fn: closeGrowthStudioModal },
+        { id: 'experiments-modal', fn: closeExperimentsModal },
+        { id: 'calendar-modal', fn: closeCalendar },
+        { id: 'archive-modal', fn: closeArchive },
+        { id: 'media-modal', fn: closeMediaLibrary }
+    ];
+    for (const item of orderedClosers) {
+        const el = document.getElementById(item.id);
+        if (el && (el.style.display === 'flex' || el.classList.contains('active'))) {
+            item.fn();
+            return;
+        }
+    }
 }
 
 function selectMediaMode(mode) {
@@ -1176,22 +1255,31 @@ async function startSwarm() {
     updateStatus('SWARM_ACTIVE', 'processing');
     
     try {
+        const pillarVal = document.getElementById('agro-pillar-select')?.value || 'auto';
+        const skillVal = document.getElementById('instagram-skill-select')?.value || 'auto';
+        const payload = {
+            briefing,
+            contentType: selectedType,
+            mediaType: selectedMedia,
+            aspectRatio: selectedRatio,
+            engineMode: selectedEngine,
+            imageModel: selectedImageModel,
+            externalReferences: attachedImages.map(img => ({ path: img.path, mode: img.mode }))
+        };
+        if (skillVal && skillVal !== 'auto') payload.instagramSkill = skillVal;
+        if (pillarVal && pillarVal !== 'auto') payload.pillar = pillarVal;
+        if (selectedHookFormulaId) payload.hookFormulaId = selectedHookFormulaId;
+        if (selectedVariantGroup) payload.variantGroup = selectedVariantGroup;
+        if (selectedVariantLabel) payload.variantLabel = selectedVariantLabel;
+
         const response = await fetch(`${API_BASE}/create`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ 
-                briefing, 
-                contentType: selectedType,
-                mediaType: selectedMedia,
-                aspectRatio: selectedRatio,
-                engineMode: selectedEngine,
-                imageModel: selectedImageModel,
-                instagramSkill: document.getElementById('instagram-skill-select')?.value || 'auto',
-                externalReferences: attachedImages.map(img => ({ path: img.path, mode: img.mode }))
-            })
+            body: JSON.stringify(payload)
         });
         const { projectId } = await response.json();
         removeReference();
+        clearSelectedHookVariant();
         pollStatus(projectId);
     } catch (e) {
         addThought('System', 'Error starting swarm.');
@@ -1239,6 +1327,7 @@ function displayResults(data) {
     const viewer = document.getElementById('result-viewer');
     viewer.innerHTML = '';
     window._lastPostId = data._savedId || data.id || null;
+    window._lastPostData = data || null;
     
     const splitContainer = document.createElement('div');
     splitContainer.className = 'result-split-container';
@@ -2015,23 +2104,83 @@ function renderBusinessProposal(job) {
     });
 }
 
+function openAssetPreview(assetId) {
+    const assets = window._cachedKnowledge?.assets || [];
+    const asset = assets.find(a => String(a.id) === String(assetId));
+    if (!asset) return;
+
+    const modal = document.getElementById('asset-preview-modal');
+    const img = document.getElementById('asset-preview-img');
+    const fallback = document.getElementById('asset-preview-fallback');
+    const titleEl = document.getElementById('asset-preview-title');
+    const descEl = document.getElementById('asset-preview-desc');
+    const fileEl = document.getElementById('asset-preview-filename');
+    const mimeEl = document.getElementById('asset-preview-mimetype');
+    const roleRow = document.getElementById('asset-preview-role-row');
+    const roleEl = document.getElementById('asset-preview-role');
+    const sourceRow = document.getElementById('asset-preview-source-row');
+    const sourceEl = document.getElementById('asset-preview-source');
+
+    if (!modal) return;
+    if (titleEl) titleEl.textContent = asset.description || asset.fileName || 'VISTA PREVIA DEL ACTIVO';
+    if (descEl) descEl.textContent = asset.description || '-';
+    if (fileEl) fileEl.textContent = asset.fileName || '-';
+    if (mimeEl) mimeEl.textContent = asset.mimetype || '-';
+
+    if (roleRow && roleEl) {
+        roleRow.style.display = asset.role ? 'block' : 'none';
+        roleEl.textContent = asset.role || '-';
+    }
+    if (sourceRow && sourceEl) {
+        sourceRow.style.display = asset.sourceUrl ? 'block' : 'none';
+        sourceEl.textContent = asset.sourceUrl || '-';
+    }
+
+    if (asset.type === 'image' && img) {
+        img.src = `/assets/${asset.fileName}`;
+        img.alt = asset.description || asset.fileName || 'Vista previa del activo';
+        img.style.display = 'block';
+        if (fallback) fallback.style.display = 'none';
+    } else {
+        if (img) img.style.display = 'none';
+        if (fallback) fallback.style.display = 'block';
+    }
+
+    modal.style.display = 'flex';
+    modal.classList.add('active');
+    modal.setAttribute('aria-hidden', 'false');
+}
+
+function closeAssetPreview() {
+    const modal = document.getElementById('asset-preview-modal');
+    if (!modal) return;
+    modal.style.display = 'none';
+    modal.classList.remove('active');
+    modal.setAttribute('aria-hidden', 'true');
+}
+
 function openAssetPreviewUrl(url, title = 'Vista Previa') {
     const modal = document.getElementById('asset-preview-modal');
     const img = document.getElementById('asset-preview-img');
+    const fallback = document.getElementById('asset-preview-fallback');
     const titleEl = document.getElementById('asset-preview-title');
     const descEl = document.getElementById('asset-preview-desc');
-    const metaEl = document.getElementById('asset-preview-meta');
+    const fileEl = document.getElementById('asset-preview-filename');
+    const mimeEl = document.getElementById('asset-preview-mimetype');
 
     if (!modal || !img) return;
 
     img.src = url;
     img.alt = title;
     img.style.display = 'block';
+    if (fallback) fallback.style.display = 'none';
 
     if (titleEl) titleEl.textContent = title;
     if (descEl) descEl.textContent = 'Captura de pantalla generada durante la navegación segura.';
-    if (metaEl) metaEl.textContent = 'Rol: website-screenshot';
+    if (fileEl) fileEl.textContent = url;
+    if (mimeEl) mimeEl.textContent = 'image/png (website-screenshot)';
 
+    modal.style.display = 'flex';
     modal.classList.add('active');
     modal.setAttribute('aria-hidden', 'false');
 }
@@ -2054,65 +2203,203 @@ async function openExperimentsModal() {
 function closeExperimentsModal() {
     const modal = document.getElementById('experiments-modal');
     if (modal) modal.style.display = 'none';
+    closeManualMetricsForm();
+}
+
+function _formatMetricNum(val, suffix = '') {
+    if (val === null || val === undefined || val === '' || Number.isNaN(Number(val))) return 'Sin datos';
+    const num = Number(val);
+    const formatted = Number.isInteger(num) ? num.toLocaleString('es-ES') : num.toFixed(2).replace(/\.00$/, '');
+    return `${formatted}${suffix}`;
+}
+
+function _computeRatePct(numerator, denominator) {
+    if (numerator === null || numerator === undefined || denominator === null || denominator === undefined) return null;
+    const d = Number(denominator);
+    if (!Number.isFinite(d) || d <= 0) return null;
+    const n = Number(numerator);
+    if (!Number.isFinite(n)) return null;
+    return Number(((n / d) * 100).toFixed(2));
+}
+
+function _renderPerformerCards(containerId, items, emptyText, accentColor) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    const list = Array.isArray(items) ? items.filter(Boolean).slice(0, 3) : [];
+    if (list.length === 0) {
+        el.innerHTML = `<span style="color: var(--text-dim); font-style: italic; font-size:0.8rem;">${escapeHtml(emptyText)}</span>`;
+        return;
+    }
+    el.innerHTML = list.map((item, idx) => {
+        const title = item.concept || item.angle || item.briefing?.slice(0, 55) || `Post #${idx + 1}`;
+        const fmt = (item.format || item.contentType || 'post').toUpperCase();
+        const pillar = item.pillar && item.pillar !== 'auto' ? ` · ${item.pillar}` : '';
+        const views = item.metrics?.views ?? item.views ?? '-';
+        const reach = item.metrics?.reach ?? item.reach ?? '-';
+        const srr = item.srr ?? _computeRatePct(item.metrics?.saved, item.metrics?.reach);
+        const spr = item.sharesPerReach ?? _computeRatePct(item.metrics?.shares, item.metrics?.reach);
+        return `
+            <div class="exp-performer-item">
+                <div><b>#${idx + 1} ${escapeHtml(title)}</b> <span style="color:var(--text-dim); font-size:0.72rem;">(${escapeHtml(fmt)}${escapeHtml(pillar)})</span></div>
+                <div class="exp-performer-metrics">
+                    Views: <b>${escapeHtml(views)}</b> · Reach: <b>${escapeHtml(reach)}</b> · SRR: <b style="color:${accentColor};">${srr !== null && srr !== undefined ? escapeHtml(srr) + '%' : '-'}</b> · Sends/R: <b>${spr !== null && spr !== undefined ? escapeHtml(spr) + '%' : '-'}</b>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+function _renderBreakdownList(containerId, rawData) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    let entries = [];
+    if (Array.isArray(rawData)) {
+        entries = rawData.map(item => ({
+            key: item.key || item.name || item.format || item.pillar || item.hookFormulaId || 'Sin categoría',
+            count: item.measuredPosts ?? item.totalPosts ?? item.count ?? item.total ?? item.measuredCount ?? 0,
+            total: item.totalPosts ?? item.total ?? null,
+            reach: item.medianReach ?? item.averageReach ?? item.avgReach ?? null,
+            srr: item.averageSRR ?? item.avgSRR ?? item.srr ?? null,
+            spr: item.averageSharesPerReach ?? item.sharesPerReach ?? null
+        }));
+    } else if (rawData && typeof rawData === 'object') {
+        entries = Object.entries(rawData).map(([key, val]) => ({
+            key,
+            count: val?.measuredPosts ?? val?.totalPosts ?? val?.count ?? val?.total ?? val?.measuredCount ?? 0,
+            total: val?.totalPosts ?? val?.total ?? null,
+            reach: val?.medianReach ?? val?.averageReach ?? val?.avgReach ?? null,
+            srr: val?.averageSRR ?? val?.avgSRR ?? val?.srr ?? null,
+            spr: val?.averageSharesPerReach ?? val?.sharesPerReach ?? null
+        }));
+    }
+    if (entries.length === 0) {
+        el.innerHTML = '<span style="color:var(--text-dim); font-size:0.78rem; font-style:italic;">Sin datos suficientes aún.</span>';
+        return;
+    }
+    el.innerHTML = entries.map(e => `
+        <div class="exp-breakdown-row">
+            <span><b>${escapeHtml(e.key)}</b> <small style="color:var(--text-dim);">(${e.count})</small></span>
+            <span class="exp-breakdown-stats">
+                R: ${e.reach !== null && e.reach !== undefined ? Math.round(e.reach).toLocaleString('es-ES') : '-'} |
+                SRR: ${e.srr !== null && e.srr !== undefined ? e.srr + '%' : '-'}
+                ${e.spr !== null && e.spr !== undefined ? ` | S/R: ${e.spr}%` : ''}
+            </span>
+        </div>
+    `).join('');
 }
 
 async function loadExperimentsData() {
     try {
-        const [expRes, memRes] = await Promise.all([
-            fetch(`${API_BASE}/experiments`).catch(() => null),
-            fetch(`${API_BASE}/memory`).catch(() => null)
-        ]);
-
-        let expData = null;
-        if (expRes && expRes.ok) {
-            const json = await expRes.json();
-            expData = json.data || json;
+        let auditData = null;
+        const auditRes = await fetch(`${API_BASE}/experiments/audit`).catch(() => null);
+        if (auditRes && auditRes.ok) {
+            const json = await auditRes.json();
+            auditData = json.data || json;
         }
 
-        let memData = null;
-        if (memRes && memRes.ok) {
-            memData = await memRes.json();
+        // Fallback a /api/experiments + /api/memory si /audit aún no responde
+        let expData = auditData;
+        let memData = auditData?.memory || null;
+        if (!expData) {
+            const [expRes, memRes] = await Promise.all([
+                fetch(`${API_BASE}/experiments`).catch(() => null),
+                fetch(`${API_BASE}/memory`).catch(() => null)
+            ]);
+            if (expRes && expRes.ok) {
+                const json = await expRes.json();
+                expData = json.data || json;
+            }
+            if (memRes && memRes.ok) {
+                memData = await memRes.json();
+            }
+        } else if (!memData) {
+            const memRes = await fetch(`${API_BASE}/memory`).catch(() => null);
+            if (memRes && memRes.ok) memData = await memRes.json();
         }
 
-        // 1. Métricas agregadas
         const summary = expData?.summary || expData?.global || {};
-        const totalPostsEl = document.getElementById('exp-total-posts');
-        if (totalPostsEl) totalPostsEl.textContent = summary.totalPosts ?? expData?.posts?.length ?? 0;
+        const posts = expData?.posts || [];
+        window._lastExperimentPosts = posts;
 
-        const measuredEl = document.getElementById('exp-measured-posts');
-        if (measuredEl) measuredEl.textContent = summary.measuredPosts ?? 0;
+        const totalPosts = summary.totalPosts ?? posts.length ?? 0;
+        const measuredPosts = summary.measuredPosts ?? 0;
+        const pendingPosts = summary.pendingMetricsPosts ?? Math.max(0, totalPosts - measuredPosts);
+        const minSampleSize = summary.minSampleSize ?? 4;
+        const sampleReached = summary.minSampleReached !== undefined
+            ? Boolean(summary.minSampleReached)
+            : measuredPosts >= minSampleSize;
 
-        const reachEl = document.getElementById('exp-avg-reach');
-        if (reachEl) {
-            reachEl.textContent = (summary.averageReach !== null && summary.averageReach !== undefined)
-                ? Math.round(summary.averageReach).toLocaleString()
-                : 'Sin datos';
-        }
+        // 1. KPIs multi-señal
+        const medViewsEl = document.getElementById('exp-median-views');
+        if (medViewsEl) medViewsEl.textContent = _formatMetricNum(summary.medianViews);
+
+        const medReachEl = document.getElementById('exp-median-reach');
+        if (medReachEl) medReachEl.textContent = _formatMetricNum(summary.medianReach ?? summary.averageReach);
+
+        const avgReachSubEl = document.getElementById('exp-avg-reach-sub');
+        if (avgReachSubEl) avgReachSubEl.textContent = `Media: ${_formatMetricNum(summary.averageReach)}`;
 
         const srrEl = document.getElementById('exp-avg-srr');
-        if (srrEl) {
-            srrEl.textContent = (summary.averageSRR !== null && summary.averageSRR !== undefined)
-                ? summary.averageSRR + '%'
-                : 'Sin datos';
-        }
+        if (srrEl) srrEl.textContent = _formatMetricNum(summary.averageSRR, '%');
 
-        // 2. Top Performer
-        const topBox = document.getElementById('top-performer-detail');
-        if (topBox) {
-            const top = expData?.topPerformer || summary.topPerformer;
-            if (top) {
-                topBox.innerHTML = `
-                    <b>${top.concept || top.angle || 'Post destacado'}</b> (${top.format || 'formato'})<br>
-                    <span style="color:var(--text-dim); font-size:0.75rem;">
-                        Alcance: <b>${top.metrics?.reach ?? '-'}</b> | Guardados: <b>${top.metrics?.saved ?? '-'}</b> | SRR: <b style="color:#00e676;">${top.srr ?? '-'}%</b>
-                    </span>
-                `;
+        const avgSavedSubEl = document.getElementById('exp-avg-saved-sub');
+        if (avgSavedSubEl) avgSavedSubEl.textContent = `Guardados medios: ${_formatMetricNum(summary.averageSaved)}`;
+
+        const sharesReachEl = document.getElementById('exp-shares-reach');
+        if (sharesReachEl) sharesReachEl.textContent = _formatMetricNum(summary.averageSharesPerReach, '%');
+
+        const likesReachSubEl = document.getElementById('exp-likes-reach-sub');
+        if (likesReachSubEl) likesReachSubEl.textContent = `Likes/Reach: ${_formatMetricNum(summary.averageLikesPerReach, '%')}`;
+
+        const totalPostsEl = document.getElementById('exp-total-posts');
+        if (totalPostsEl) totalPostsEl.textContent = totalPosts;
+
+        const measuredEl = document.getElementById('exp-measured-posts');
+        if (measuredEl) measuredEl.textContent = measuredPosts;
+
+        const pendingEl = document.getElementById('exp-pending-posts');
+        if (pendingEl) pendingEl.textContent = pendingPosts;
+
+        // 2. Aviso de muestra insuficiente (< 4 posts medidos)
+        const warningEl = document.getElementById('exp-sample-warning');
+        if (warningEl) {
+            const notes = Array.isArray(summary.auditNotes) ? summary.auditNotes.filter(Boolean) : [];
+            if (!sampleReached || measuredPosts < minSampleSize) {
+                warningEl.className = 'exp-warning-banner';
+                warningEl.style.display = 'block';
+                const notesHtml = notes.length ? `<div style="margin-top:4px; font-size:0.76rem;">${notes.map(n => `• ${escapeHtml(n)}`).join('<br>')}</div>` : '';
+                warningEl.innerHTML = `⚠️ <b>Muestra insuficiente (${measuredPosts} / ${minSampleSize} posts medidos):</b> todavía no hay datos suficientes para sacar conclusiones estadísticas fiables. Sincroniza o importa métricas manuales en al menos ${minSampleSize} publicaciones.${notesHtml}`;
+            } else if (notes.length > 0) {
+                warningEl.className = 'exp-warning-banner ok';
+                warningEl.style.display = 'block';
+                warningEl.innerHTML = `✅ <b>Muestra válida (${measuredPosts} posts medidos):</b> ${notes.map(n => escapeHtml(n)).join(' · ')}`;
             } else {
-                topBox.innerHTML = `<span style="color: var(--text-dim); font-style: italic;">Aún no hay publicaciones con métricas consolidadas en Instagram para determinar el mejor contenido. Pulsa "Sincronizar métricas IG" para actualizar.</span>`;
+                warningEl.style.display = 'none';
             }
         }
 
-        // 3. Memoria de contenidos recientes
+        // 3. Top 3 Ganadores y Bottom 3 a evitar
+        const topList = summary.topPerformers || (expData?.topPerformer ? [expData.topPerformer] : (summary.topPerformer ? [summary.topPerformer] : []));
+        const bottomList = summary.bottomPerformers || [];
+        _renderPerformerCards(
+            'exp-top-performers',
+            topList,
+            'Aún no hay suficientes publicaciones medidas para identificar los 3 ganadores.',
+            'var(--agro-green)'
+        );
+        _renderPerformerCards(
+            'exp-bottom-performers',
+            bottomList,
+            'Sin publicaciones suficientes para señalar patrones a evitar.',
+            '#ff6e6e'
+        );
+
+        // 4. Desgloses por Formato, Pilar y Gancho
+        _renderBreakdownList('exp-by-format', expData?.byFormat);
+        _renderBreakdownList('exp-by-pillar', expData?.byPillar);
+        _renderBreakdownList('exp-by-hook', expData?.byHookFormula);
+
+        // 5. Memoria de contenidos recientes
         const memList = document.getElementById('memory-topics-list');
         if (memList) {
             const topics = memData?.recentCoveredTopics || [];
@@ -2122,8 +2409,8 @@ async function loadExperimentsData() {
                     const snippet = t.topic ? (t.topic.length > 90 ? t.topic.slice(0, 90) + '...' : t.topic) : 'Contenido sin descripción';
                     html += `
                         <li style="border-bottom: 1px solid rgba(255,255,255,0.05); padding-bottom: 4px;">
-                            <span style="color:var(--accent); font-family:'JetBrains Mono'; font-size:0.7rem;">[${t.date || 'Reciente'}] ${(t.format || '').toUpperCase()}:</span>
-                            <span style="color:#ccc;">${snippet}</span>
+                            <span style="color:var(--accent); font-family:'JetBrains Mono'; font-size:0.7rem;">[${escapeHtml(t.date || 'Reciente')}] ${escapeHtml((t.format || '').toUpperCase())}:</span>
+                            <span style="color:#ccc;">${escapeHtml(snippet)}</span>
                         </li>
                     `;
                 });
@@ -2134,30 +2421,48 @@ async function loadExperimentsData() {
             }
         }
 
-        // 4. Tabla de posts & experimentos
+        // 6. Tabla de posts & experimentos
         const tbody = document.getElementById('experiments-tbody');
         if (tbody) {
-            const posts = expData?.posts || [];
             if (posts.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="7" style="padding: 12px; text-align: center; color: var(--text-dim);">No hay publicaciones registradas aún.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="8" style="padding: 12px; text-align: center; color: var(--text-dim);">No hay publicaciones registradas aún.</td></tr>';
             } else {
                 let rowsHtml = '';
-                posts.slice(0, 25).forEach(p => {
-                    const dateStr = p.timestamp ? new Date(p.timestamp).toLocaleDateString('es-ES') : (p.id ? p.id.slice(-6) : '-');
-                    const concept = p.concept || p.briefing?.slice(0, 45) || 'Sin concepto';
+                posts.slice(0, 30).forEach(p => {
+                    const dateStr = p.timestamp ? new Date(p.timestamp).toLocaleDateString('es-ES') : (p.id ? String(p.id).slice(-6) : '-');
+                    const concept = p.concept || p.briefing?.slice(0, 48) || 'Sin concepto';
+                    const meta = p.experimentMeta || {};
+                    const pillarVal = meta.pillar ?? p.pillar;
+                    const hookFormulaVal = meta.hookFormulaId ?? p.hookFormulaId;
+                    const variantLabelVal = meta.variantLabel ?? p.variantLabel;
+                    const pillarBadge = pillarVal && pillarVal !== 'auto'
+                        ? `<div style="font-size:0.65rem; color:var(--text-dim); margin-top:2px;">${escapeHtml(pillarVal)}</div>`
+                        : '';
+                    const hookSub = hookFormulaVal
+                        ? `<div style="font-size:0.65rem; color:var(--agro-green);">🎯 ${escapeHtml(hookFormulaVal)}${variantLabelVal ? ` (${escapeHtml(variantLabelVal)})` : ''}</div>`
+                        : '';
+                    const views = p.metrics?.views !== null && p.metrics?.views !== undefined ? p.metrics.views : '-';
                     const reach = p.metrics?.reach !== null && p.metrics?.reach !== undefined ? p.metrics.reach : '-';
-                    const saved = p.metrics?.saved !== null && p.metrics?.saved !== undefined ? p.metrics.saved : '-';
-                    const srr = p.srr !== null && p.srr !== undefined ? p.srr + '%' : '-';
+                    const srrVal = p.srr !== null && p.srr !== undefined ? p.srr : _computeRatePct(p.metrics?.saved, p.metrics?.reach);
+                    const srr = srrVal !== null && srrVal !== undefined ? `${srrVal}%` : '-';
+                    const sprVal = p.sharesPerReach !== null && p.sharesPerReach !== undefined ? p.sharesPerReach : _computeRatePct(p.metrics?.shares, p.metrics?.reach);
+                    const spr = sprVal !== null && sprVal !== undefined ? `${sprVal}%` : '-';
+                    const safeId = escapeHtml(p.id || '');
                     rowsHtml += `
                         <tr style="border-bottom: 1px solid rgba(255,255,255,0.05);">
-                            <td style="padding: 8px; font-family:'JetBrains Mono';">${dateStr}</td>
-                            <td style="padding: 8px;"><span class="calendar-post-tag calendar-tag-${p.format || 'single'}">${(p.format || 'single').toUpperCase()}</span></td>
-                            <td style="padding: 8px;" title="${p.briefing || ''}">${concept}</td>
-                            <td style="padding: 8px;">${reach}</td>
-                            <td style="padding: 8px;">${saved}</td>
-                            <td style="padding: 8px; color:#ff9100; font-weight:bold;">${srr}</td>
+                            <td style="padding: 8px; font-family:'JetBrains Mono';">${escapeHtml(dateStr)}</td>
                             <td style="padding: 8px;">
-                                <button class="hub-btn" onclick="openDayEditorModalForPost('${p.id}')" style="font-size:0.65rem; padding:2px 6px;">VER</button>
+                                <span class="calendar-post-tag calendar-tag-${escapeHtml(p.format || 'single')}">${escapeHtml((p.format || 'single').toUpperCase())}</span>
+                                ${pillarBadge}
+                            </td>
+                            <td style="padding: 8px;" title="${escapeHtml(p.briefing || '')}">${escapeHtml(concept)}${hookSub}</td>
+                            <td style="padding: 8px;">${escapeHtml(views)}</td>
+                            <td style="padding: 8px;">${escapeHtml(reach)}</td>
+                            <td style="padding: 8px; color:var(--agro-amber); font-weight:bold;">${escapeHtml(srr)}</td>
+                            <td style="padding: 8px; color:var(--agro-purple);">${escapeHtml(spr)}</td>
+                            <td style="padding: 8px; white-space:nowrap;">
+                                <button type="button" class="hub-btn" onclick="openManualMetricsForm('${safeId}')" style="font-size:0.65rem; padding:3px 7px; border-color:var(--accent); color:var(--accent);">📥 MÉTRICAS</button>
+                                <button type="button" class="hub-btn" onclick="openDayEditorModalForPost('${safeId}')" style="font-size:0.65rem; padding:3px 7px;">VER</button>
                             </td>
                         </tr>
                     `;
@@ -2167,6 +2472,111 @@ async function loadExperimentsData() {
         }
     } catch (e) {
         console.error('Error cargando experimentos:', e);
+    }
+}
+
+function openManualMetricsForm(postId) {
+    const panel = document.getElementById('metrics-import-panel');
+    if (!panel) return;
+    const post = (window._lastExperimentPosts || []).find(p => String(p.id) === String(postId));
+    const m = post?.metrics || {};
+
+    document.getElementById('metrics-import-post-id').value = postId;
+    const titleEl = document.getElementById('metrics-import-title');
+    if (titleEl) {
+        const label = post?.concept || post?.briefing?.slice(0, 45) || postId;
+        titleEl.textContent = `📥 Importar métricas — ${label}`;
+    }
+
+    const setVal = (id, val) => {
+        const el = document.getElementById(id);
+        if (el) el.value = (val !== null && val !== undefined && val !== '') ? val : '';
+    };
+    setVal('mi-views', m.views);
+    setVal('mi-reach', m.reach);
+    setVal('mi-saved', m.saved);
+    setVal('mi-shares', m.shares);
+    setVal('mi-likes', m.likes);
+    setVal('mi-comments', m.comments);
+    setVal('mi-follows', m.follows);
+    setVal('mi-avg-watch-time', m.avg_watch_time);
+    setVal('mi-total-interactions', m.total_interactions);
+
+    const statusEl = document.getElementById('metrics-import-status');
+    if (statusEl) statusEl.textContent = '';
+
+    panel.style.display = 'block';
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function closeManualMetricsForm() {
+    const panel = document.getElementById('metrics-import-panel');
+    if (panel) panel.style.display = 'none';
+}
+
+function _parseNullableNumber(id) {
+    const el = document.getElementById(id);
+    if (!el) return null;
+    const raw = String(el.value ?? '').trim();
+    if (raw === '') return null;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : null;
+}
+
+async function submitManualMetrics() {
+    const postId = document.getElementById('metrics-import-post-id')?.value;
+    if (!postId) return;
+
+    const payload = {
+        views: _parseNullableNumber('mi-views'),
+        reach: _parseNullableNumber('mi-reach'),
+        saved: _parseNullableNumber('mi-saved'),
+        shares: _parseNullableNumber('mi-shares'),
+        likes: _parseNullableNumber('mi-likes'),
+        comments: _parseNullableNumber('mi-comments'),
+        follows: _parseNullableNumber('mi-follows'),
+        avg_watch_time: _parseNullableNumber('mi-avg-watch-time'),
+        total_interactions: _parseNullableNumber('mi-total-interactions')
+    };
+
+    const btn = document.getElementById('metrics-import-save-btn');
+    const statusEl = document.getElementById('metrics-import-status');
+    const origText = btn ? btn.innerHTML : '💾 GUARDAR MÉTRICAS';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-icon"></span> GUARDANDO...';
+    }
+    if (statusEl) {
+        statusEl.style.color = 'var(--accent)';
+        statusEl.textContent = 'Guardando métricas en el backend...';
+    }
+
+    try {
+        const res = await fetch(`${API_BASE}/posts/${encodeURIComponent(postId)}/metrics/import`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok || data.success === false) {
+            throw new Error(data.error || 'No se pudieron guardar las métricas.');
+        }
+        if (statusEl) {
+            statusEl.style.color = 'var(--agro-green)';
+            statusEl.textContent = '✅ Métricas guardadas correctamente.';
+        }
+        await loadExperimentsData();
+        setTimeout(() => closeManualMetricsForm(), 700);
+    } catch (e) {
+        if (statusEl) {
+            statusEl.style.color = '#ff8a80';
+            statusEl.textContent = `❌ ${e.message}`;
+        }
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = origText;
+        }
     }
 }
 
@@ -2358,8 +2768,8 @@ function openCaptionReviewerModal() {
         modal.style.display = 'flex';
         const input = document.getElementById('caption-review-input');
         if (input) {
-            input.addEventListener('input', updateCaptionStats);
             updateCaptionStats();
+            input.focus();
         }
     }
 }
@@ -2369,13 +2779,28 @@ function closeCaptionReviewerModal() {
     if (modal) modal.style.display = 'none';
 }
 
+function _getCurrentPostText() {
+    const post = window._lastPostData;
+    if (post && post.content) {
+        const igCopy = post.content.instagram?.copy || '';
+        const igHash = post.content.instagram?.hashtags || '';
+        if (igCopy) return igHash ? `${igCopy}\n\n${igHash}` : igCopy;
+
+        const fbCopy = post.content.facebook?.copy || post.content.text || post.content.copy_facebook || '';
+        const fbHash = post.content.facebook?.hashtags || '';
+        if (fbCopy) return fbHash ? `${fbCopy}\n\n${fbHash}` : fbCopy;
+    }
+    const briefingInput = document.getElementById('briefing-input');
+    return briefingInput ? briefingInput.value.trim() : '';
+}
+
 function updateCaptionStats() {
     const input = document.getElementById('caption-review-input');
     const charEl = document.getElementById('caption-char-count');
     const tagEl = document.getElementById('caption-tag-count');
     const warnEl = document.getElementById('caption-review-warnings');
 
-    if (!input) return;
+    if (!input) return { charCount: 0, tagCount: 0, warnings: [] };
     const text = input.value || '';
     const charCount = text.length;
     const hashtags = (text.match(/#[a-zA-Z0-9_áéíóúÁÉÍÓÚñÑ]+/g) || []);
@@ -2384,29 +2809,46 @@ function updateCaptionStats() {
     if (charEl) charEl.textContent = charCount;
     if (tagEl) tagEl.textContent = tagCount;
 
+    const warnings = [];
+    if (charCount > 2200) warnings.push('⚠️ Supera el límite máximo de Instagram (2.200 caracteres).');
+    if (tagCount > 5) warnings.push(`ℹ️ Recomendación algoritmo: Usar un máximo de 5 hashtags precisos (actual: ${tagCount}).`);
+    if (text.includes('http://') || text.includes('https://')) {
+        warnings.push('ℹ️ Los enlaces no son clickeables en captions de feed (usa "enlace en bio").');
+    }
+
     if (warnEl) {
-        let warnings = [];
-        if (charCount > 2200) warnings.push('⚠️ Supera el límite máximo de Instagram (2.200 caracteres).');
-        if (tagCount > 5) warnings.push(`ℹ️ Recomendación algoritmo: Usar un máximo de 5 hashtags precisos (actual: ${tagCount}).`);
-        if (text.includes('http://') || text.includes('https://')) {
-            warnings.push('ℹ️ Los enlaces no son clickeables en captions de feed (usa "enlace en bio").');
-        }
         warnEl.innerHTML = warnings.map(w => `<div style="font-size:0.75rem; color:#ffb74d; margin-top:4px;">${w}</div>`).join('');
     }
+    return { charCount, tagCount, warnings };
 }
 
 function pasteFromCurrentPost() {
-    const promptInput = document.getElementById('prompt-input');
     const reviewInput = document.getElementById('caption-review-input');
-    if (promptInput && reviewInput) {
-        reviewInput.value = promptInput.value;
-        updateCaptionStats();
+    const warnEl = document.getElementById('caption-review-warnings');
+    if (!reviewInput) return;
+
+    const currentText = _getCurrentPostText();
+    if (!currentText) {
+        if (warnEl) {
+            warnEl.innerHTML = '<div style="font-size:0.75rem; color:#ff8a80; margin-top:4px;">ℹ️ No hay un post generado ni briefing escrito para pegar todavía.</div>';
+        }
+        return;
     }
+    reviewInput.value = currentText;
+    updateCaptionStats();
 }
 
 function analyzeCaptionInput() {
-    updateCaptionStats();
-    alert('Análisis de texto completado. Revisa las recomendaciones bajo el campo de texto.');
+    const { charCount, warnings } = updateCaptionStats();
+    const warnEl = document.getElementById('caption-review-warnings');
+    if (!warnEl) return;
+    if (charCount === 0) {
+        warnEl.innerHTML = '<div style="font-size:0.78rem; color:#ff8a80; margin-top:6px;">⚠️ Introduce o pega un texto antes de analizar.</div>';
+        return;
+    }
+    if (warnings.length === 0) {
+        warnEl.innerHTML = '<div style="font-size:0.78rem; color:var(--agro-green); margin-top:6px;">✅ Copy limpio: longitud y hashtags dentro de las recomendaciones de Instagram.</div>';
+    }
 }
 
 function openDayEditorModalForPost(postId) {
@@ -2418,5 +2860,351 @@ function openDayEditorModalForPost(postId) {
         openDayEditor(entry.day);
     } else {
         alert('Detalle de publicación ID: ' + postId);
+    }
+}
+
+/* ============================================
+   GROWTH STUDIO IG (A/B GANCHOS, REPURPOSE, PERFIL, ENGAGE)
+   ============================================ */
+
+function openGrowthStudioModal(initialTab = 'hooks') {
+    const modal = document.getElementById('growth-studio-modal');
+    if (!modal) return;
+    modal.style.display = 'flex';
+    switchGrowthTab(initialTab);
+    const activeTabBtn = document.getElementById(`gs-tab-${initialTab}`);
+    if (activeTabBtn) activeTabBtn.focus();
+}
+
+function closeGrowthStudioModal() {
+    const modal = document.getElementById('growth-studio-modal');
+    if (modal) modal.style.display = 'none';
+}
+
+function switchGrowthTab(tabName) {
+    const tabs = ['hooks', 'repurpose', 'profile', 'engage'];
+    tabs.forEach(t => {
+        const btn = document.getElementById(`gs-tab-${t}`);
+        const panel = document.getElementById(`gs-panel-${t}`);
+        const isActive = t === tabName;
+        if (btn) {
+            btn.classList.toggle('active', isActive);
+            btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        }
+        if (panel) {
+            panel.classList.toggle('active', isActive);
+        }
+    });
+}
+
+function _setGrowthStatus(elId, type, message) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    if (!message) {
+        el.className = 'growth-status';
+        el.textContent = '';
+        return;
+    }
+    el.className = `growth-status ${type}`;
+    el.textContent = message;
+}
+
+function _formatGrowthDraft(draft) {
+    if (draft === null || draft === undefined) return '';
+    if (typeof draft === 'string') return draft;
+    try {
+        return JSON.stringify(draft, null, 2);
+    } catch (e) {
+        return String(draft);
+    }
+}
+
+async function copyGrowthOutput(elementId, btnEl) {
+    const el = document.getElementById(elementId);
+    const text = el ? el.textContent.trim() : '';
+    if (!text) return;
+    try {
+        await navigator.clipboard.writeText(text);
+        if (btnEl) {
+            const orig = btnEl.textContent;
+            btnEl.textContent = '✅ COPIADO';
+            setTimeout(() => { btnEl.textContent = orig; }, 1600);
+        }
+    } catch (e) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+    }
+}
+
+async function generateHookVariants() {
+    const topic = document.getElementById('gs-hooks-topic')?.value.trim() || '';
+    const contentType = document.getElementById('gs-hooks-format')?.value || 'carousel';
+    const resultsEl = document.getElementById('gs-hooks-results');
+    const btn = document.getElementById('gs-hooks-btn');
+
+    if (!topic) {
+        _setGrowthStatus('gs-hooks-status', 'error', 'Introduce un tema o briefing agrícola para generar variantes.');
+        return;
+    }
+
+    const origHtml = btn ? btn.innerHTML : '⚡ GENERAR 2 VARIANTES';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-icon"></span> GENERANDO...';
+    }
+    _setGrowthStatus('gs-hooks-status', 'info', 'Generando 2 variantes de gancho para test A/B...');
+    if (resultsEl) resultsEl.innerHTML = '';
+
+    try {
+        const res = await fetch(`${API_BASE}/instagram/hook-variants`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ briefing: topic, contentType, count: 2 })
+        });
+        const data = await res.json();
+        if (!res.ok || data.success === false) {
+            throw new Error(data.error || 'No se pudieron generar las variantes de gancho.');
+        }
+
+        const variants = Array.isArray(data.variants) ? data.variants : [];
+        window._lastHookVariants = variants;
+        window._lastHookTopic = topic;
+        window._lastHookVariantGroup = `ab_${Date.now()}`;
+
+        if (variants.length === 0) {
+            _setGrowthStatus('gs-hooks-status', 'error', 'El backend no devolvió variantes estructuradas.');
+            if (data.raw && resultsEl) {
+                resultsEl.innerHTML = `<div class="growth-output-box">${escapeHtml(_formatGrowthDraft(data.raw))}</div>`;
+            }
+            return;
+        }
+
+        _setGrowthStatus('gs-hooks-status', 'success', `✅ ${variants.length} variantes listas. Elige una para enviarla al briefing principal.`);
+        if (resultsEl) {
+            resultsEl.innerHTML = variants.map((v, idx) => {
+                const label = String.fromCharCode(65 + idx); // A, B
+                return `
+                    <div class="growth-variant-card">
+                        <div class="growth-variant-badge">
+                            <span>VARIANTE ${escapeHtml(label)}</span>
+                            <span>·</span>
+                            <span>${escapeHtml(v.hookFormulaId || 'formula-custom')}</span>
+                        </div>
+                        <div class="growth-variant-hook">"${escapeHtml(v.hookText || '')}"</div>
+                        <div class="growth-variant-meta"><b>Ángulo:</b> ${escapeHtml(v.angle || '-')}</div>
+                        <div class="growth-variant-meta"><b>Hipótesis:</b> ${escapeHtml(v.hypothesis || '-')}</div>
+                        <div style="margin-top:auto; padding-top:8px;">
+                            <button type="button" class="hub-btn" style="width:100%; border-color:var(--agro-green); color:var(--agro-green);" onclick="useHookVariantInBriefing(${idx})">
+                                ✅ USAR EN BRIEFING
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+    } catch (e) {
+        _setGrowthStatus('gs-hooks-status', 'error', `❌ ${e.message}`);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = origHtml;
+        }
+    }
+}
+
+function useHookVariantInBriefing(index) {
+    const variant = (window._lastHookVariants || [])[index];
+    if (!variant) return;
+
+    const label = String.fromCharCode(65 + index);
+    selectedHookFormulaId = variant.hookFormulaId || null;
+    selectedVariantGroup = window._lastHookVariantGroup || `ab_${Date.now()}`;
+    selectedVariantLabel = label;
+
+    const topic = window._lastHookTopic || '';
+    const briefingInput = document.getElementById('briefing-input');
+    if (briefingInput) {
+        const parts = [];
+        if (variant.hookText) parts.push(`GANCHO (${variant.hookFormulaId || label}): ${variant.hookText}`);
+        if (topic) parts.push(`TEMA: ${topic}`);
+        if (variant.angle) parts.push(`ÁNGULO: ${variant.angle}`);
+        briefingInput.value = parts.join('\n');
+    }
+
+    const chip = document.getElementById('active-hook-chip');
+    const chipText = document.getElementById('active-hook-chip-text');
+    if (chip && chipText) {
+        chipText.textContent = `🎯 Test A/B activo · Variante ${label} (${selectedHookFormulaId || 'gancho'})`;
+        chip.style.display = 'flex';
+    }
+
+    closeGrowthStudioModal();
+    if (briefingInput) briefingInput.focus();
+}
+
+function clearSelectedHookVariant() {
+    selectedHookFormulaId = null;
+    selectedVariantGroup = null;
+    selectedVariantLabel = null;
+    const chip = document.getElementById('active-hook-chip');
+    if (chip) chip.style.display = 'none';
+}
+
+function loadCurrentPostIntoRepurpose() {
+    const textarea = document.getElementById('gs-repurpose-source');
+    if (!textarea) return;
+    const text = _getCurrentPostText();
+    if (!text) {
+        _setGrowthStatus('gs-repurpose-status', 'error', 'No hay un post actual cargado ni briefing escrito.');
+        return;
+    }
+    textarea.value = text;
+    _setGrowthStatus('gs-repurpose-status', 'success', '📥 Post actual cargado en el editor de Repurpose.');
+}
+
+async function runRepurposeAgro() {
+    const sourceText = document.getElementById('gs-repurpose-source')?.value.trim() || '';
+    const sourceType = document.getElementById('gs-repurpose-type')?.value || 'post';
+    const targetFormats = Array.from(document.querySelectorAll('input[name="gs-repurpose-target"]:checked'))
+        .map(cb => cb.value);
+    const outEl = document.getElementById('gs-repurpose-output');
+    const btn = document.getElementById('gs-repurpose-btn');
+
+    if (!sourceText) {
+        _setGrowthStatus('gs-repurpose-status', 'error', 'Introduce un texto origen o pulsa "Cargar post actual".');
+        return;
+    }
+    if (targetFormats.length === 0) {
+        _setGrowthStatus('gs-repurpose-status', 'error', 'Selecciona al menos un formato destino (Carrusel, Reel o Story).');
+        return;
+    }
+
+    const origHtml = btn ? btn.innerHTML : '♻️ ADAPTAR FORMATOS';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-icon"></span> ADAPTANDO...';
+    }
+    _setGrowthStatus('gs-repurpose-status', 'info', `Adaptando contenido a: ${targetFormats.join(', ')}...`);
+
+    try {
+        const res = await fetch(`${API_BASE}/instagram/repurpose`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sourceText, sourceType, targetFormats })
+        });
+        const data = await res.json();
+        if (!res.ok || data.success === false) {
+            throw new Error(data.error || 'Error al adaptar el contenido.');
+        }
+        if (outEl) {
+            outEl.textContent = _formatGrowthDraft(data.draft);
+            outEl.style.display = 'block';
+        }
+        _setGrowthStatus('gs-repurpose-status', 'success', `✅ Borrador generado con skill ${data.skill || 'ig-repurpose'}.`);
+    } catch (e) {
+        _setGrowthStatus('gs-repurpose-status', 'error', `❌ ${e.message}`);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = origHtml;
+        }
+    }
+}
+
+async function runProfileAudit() {
+    const displayName = document.getElementById('gs-profile-name')?.value.trim() || '';
+    const bio = document.getElementById('gs-profile-bio')?.value.trim() || '';
+    const pinnedPosts = [
+        document.getElementById('gs-profile-pin-1')?.value.trim(),
+        document.getElementById('gs-profile-pin-2')?.value.trim(),
+        document.getElementById('gs-profile-pin-3')?.value.trim()
+    ].filter(Boolean);
+    const highlightsRaw = document.getElementById('gs-profile-highlights')?.value || '';
+    const highlights = highlightsRaw.split(',').map(s => s.trim()).filter(Boolean);
+    const outEl = document.getElementById('gs-profile-output');
+    const btn = document.getElementById('gs-profile-btn');
+
+    if (!displayName && !bio) {
+        _setGrowthStatus('gs-profile-status', 'error', 'Introduce al menos el Nombre visible o la Bio actual para auditar el perfil.');
+        return;
+    }
+
+    const origHtml = btn ? btn.innerHTML : '🪪 AUDITAR PERFIL IG';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-icon"></span> AUDITANDO...';
+    }
+    _setGrowthStatus('gs-profile-status', 'info', 'Ejecutando auditoría de perfil (ig-profile)...');
+
+    try {
+        const res = await fetch(`${API_BASE}/instagram/profile-audit`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ displayName, bio, pinnedPosts, highlights })
+        });
+        const data = await res.json();
+        if (!res.ok || data.success === false) {
+            throw new Error(data.error || 'Error al auditar el perfil.');
+        }
+        if (outEl) {
+            outEl.textContent = _formatGrowthDraft(data.draft);
+            outEl.style.display = 'block';
+        }
+        _setGrowthStatus('gs-profile-status', 'success', `✅ Recomendaciones generadas (${data.skill || 'ig-profile'}).`);
+    } catch (e) {
+        _setGrowthStatus('gs-profile-status', 'error', `❌ ${e.message}`);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = origHtml;
+        }
+    }
+}
+
+async function runEngageDraft() {
+    const mode = document.getElementById('gs-engage-mode')?.value || 'reply';
+    const incomingText = document.getElementById('gs-engage-incoming')?.value.trim() || '';
+    const context = document.getElementById('gs-engage-context')?.value.trim() || '';
+    const outEl = document.getElementById('gs-engage-output');
+    const btn = document.getElementById('gs-engage-btn');
+
+    if (!incomingText) {
+        _setGrowthStatus('gs-engage-status', 'error', 'Pega primero el comentario o mensaje recibido.');
+        return;
+    }
+
+    const origHtml = btn ? btn.innerHTML : '✍️ GENERAR BORRADOR';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-icon"></span> REDACTANDO...';
+    }
+    _setGrowthStatus('gs-engage-status', 'info', 'Redactando borrador supervisado (no se envía automáticamente)...');
+
+    try {
+        const res = await fetch(`${API_BASE}/instagram/engage-draft`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode, incomingText, context })
+        });
+        const data = await res.json();
+        if (!res.ok || data.success === false) {
+            throw new Error(data.error || 'Error al generar el borrador de respuesta.');
+        }
+        if (outEl) {
+            outEl.textContent = _formatGrowthDraft(data.draft);
+            outEl.style.display = 'block';
+        }
+        _setGrowthStatus('gs-engage-status', 'success', `🛡️ SOLO BORRADOR (${data.skill || mode}) — Revisa y copia manualmente en Instagram.`);
+    } catch (e) {
+        _setGrowthStatus('gs-engage-status', 'error', `❌ ${e.message}`);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = origHtml;
+        }
     }
 }

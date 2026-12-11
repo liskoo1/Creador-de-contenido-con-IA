@@ -439,12 +439,25 @@ app.post('/api/posts/:id/metrics/import', (req, res) => {
     return res.status(400).json({ error: 'Cuerpo de petición inválido para métricas.' });
   }
 
+  // Métricas modernas y clásicas soportadas (todas opcionales, números finitos >= 0 o null):
+  // impressions, reach, saved, total_interactions, views, shares, likes, comments, follows,
+  // avg_watch_time, total_watch_time, skip_rate.
   const metaKeys = new Set(['origin', 'fetchedAt', '_id']);
-  const cleanedMetrics = {};
+  const allowedMetricKeys = new Set([
+    'impressions', 'reach', 'saved', 'total_interactions',
+    'views', 'shares', 'likes', 'comments', 'follows',
+    'avg_watch_time', 'total_watch_time', 'skip_rate'
+  ]);
+  const cleanedMetrics = Object.create(null);
   let validKeysCount = 0;
 
   for (const [key, rawVal] of Object.entries(inputMetrics)) {
     if (metaKeys.has(key)) continue;
+    if (!allowedMetricKeys.has(key)) {
+      return res.status(400).json({
+        error: `Métrica no permitida: '${key}'.`
+      });
+    }
 
     // Distinción estricta: null o undefined se preservan como null
     if (rawVal === null || rawVal === undefined) {
@@ -453,8 +466,13 @@ app.post('/api/posts/:id/metrics/import', (req, res) => {
       continue;
     }
 
-    // Rechazo de tipos inválidos (boolean, array, object)
-    if (typeof rawVal === 'boolean' || Array.isArray(rawVal) || (typeof rawVal === 'object' && rawVal !== null)) {
+    // Rechazo de tipos inválidos (boolean, array, object, string vacío)
+    if (
+      typeof rawVal === 'boolean' ||
+      Array.isArray(rawVal) ||
+      (typeof rawVal === 'object' && rawVal !== null) ||
+      (typeof rawVal === 'string' && rawVal.trim() === '')
+    ) {
       return res.status(400).json({
         error: `El campo '${key}' tiene un tipo inválido. Debe ser un número no negativo o null.`
       });
@@ -513,6 +531,25 @@ app.get('/api/experiments', (req, res) => {
     const posts = postService.getAll();
     const data = experimentService.analyzeExperiments(posts);
     return res.json({ success: true, data });
+  } catch (e) {
+    return res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+/**
+ * GET /api/experiments/audit
+ * Auditoría completa de experimentos + memoria reciente de contenido.
+ */
+app.get('/api/experiments/audit', (req, res) => {
+  try {
+    const contentMemoryService = require('./services/contentMemoryService');
+    const posts = postService.getAll();
+    const analysis = experimentService.analyzeExperiments(posts);
+    return res.json({
+      success: true,
+      ...analysis,
+      memory: contentMemoryService.getRecentMemory(20)
+    });
   } catch (e) {
     return res.status(500).json({ success: false, error: e.message });
   }
@@ -586,7 +623,20 @@ app.get('/api/status/:id/stream', (req, res) => {
  * Creación Manual de Contenido
  */
 app.post('/api/create', async (req, res) => {
-  const { briefing, contentType, mediaType, aspectRatio, externalReferences, refMode, engineMode, imageModel } = req.body;
+  const {
+    briefing, contentType, mediaType, aspectRatio, externalReferences, refMode, engineMode, imageModel,
+    instagramSkill, pillar, hookFormulaId, variantGroup, variantLabel
+  } = req.body;
+  const inputExperimentMeta = {};
+  const cleanSkill = typeof instagramSkill === 'string' ? instagramSkill.trim() : '';
+  const cleanPillar = typeof pillar === 'string' ? pillar.trim() : '';
+  if (cleanSkill && cleanSkill.toLowerCase() !== 'auto') inputExperimentMeta.instagramSkill = cleanSkill;
+  if (cleanPillar && cleanPillar.toLowerCase() !== 'auto') inputExperimentMeta.pillar = cleanPillar;
+  if (typeof hookFormulaId === 'string' && hookFormulaId.trim()) inputExperimentMeta.hookFormulaId = hookFormulaId.trim();
+  else if (typeof hookFormulaId === 'number' && Number.isFinite(hookFormulaId)) inputExperimentMeta.hookFormulaId = String(hookFormulaId);
+  if (typeof variantGroup === 'string' && variantGroup.trim()) inputExperimentMeta.variantGroup = variantGroup.trim();
+  if (typeof variantLabel === 'string' && variantLabel.trim()) inputExperimentMeta.variantLabel = variantLabel.trim();
+  const hasInputExperimentMeta = Object.keys(inputExperimentMeta).length > 0;
   console.log(`\n\x1b[33m[API] Recibida orden de despliegue: ${contentType} (${aspectRatio}) [Media: ${mediaType || 'image'}] [Engine: ${engineMode || 'default'}] [ImageModel: ${imageModel || 'google'}]\x1b[0m`);
   if (externalReferences && externalReferences.length > 0) {
     console.log(`[API] Se adjuntaron ${externalReferences.length} referencias externas [Modo: ${refMode || 'reference'}].`);
@@ -607,19 +657,26 @@ app.post('/api/create', async (req, res) => {
     }
   }, WORKFLOW_TIMEOUT_MS);
 
-  orchestrator.runFullWorkflow(briefing, brandContext, contentType, mediaType, aspectRatio, externalReferences, refMode, engineMode, imageModel, projectId)
+  orchestrator.runFullWorkflow(
+    briefing, brandContext, contentType, mediaType, aspectRatio, externalReferences, refMode, engineMode, imageModel, projectId,
+    null, inputExperimentMeta.instagramSkill || null, hasInputExperimentMeta ? inputExperimentMeta : null
+  )
     .then(result => {
       clearTimeout(timeoutHandle);
       // A late provider response must not overwrite an already terminal timeout.
       if (projects.get(projectId)?.status !== 'processing') return;
       assertWorkflowResult(result, { contentType, mediaType });
+      const finalExperimentMeta = result.experimentMeta
+        ? { ...inputExperimentMeta, ...result.experimentMeta }
+        : (hasInputExperimentMeta ? inputExperimentMeta : null);
       const savedPost = postService.save({
         briefing,
         contentType,
         aspectRatio,
         content: result.content,
         visuals: result.visuals,
-        video: result.video
+        video: result.video,
+        ...(finalExperimentMeta ? { experimentMeta: finalExperimentMeta } : {})
       });
       
       projects.set(projectId, { id: projectId, status: 'completed', data: { ...result, contentType, _savedId: savedPost.id }, savedId: savedPost.id });
@@ -1106,7 +1163,13 @@ app.post('/api/bot/planning-mode', (req, res) => {
   }
 });
 
+let syncingMetrics = false;
+
 app.post('/api/experiments/sync', async (req, res) => {
+  if (syncingMetrics) {
+    return res.status(409).json({ success: false, error: 'Ya hay una sincronización de métricas en curso. Espera a que termine.' });
+  }
+  syncingMetrics = true;
   try {
     const posts = postService.getAll();
     const publishedWithIG = posts.filter(p => p.publishedPlatformIds && p.publishedPlatformIds.instagram);
@@ -1135,6 +1198,8 @@ app.post('/api/experiments/sync', async (req, res) => {
     return res.json({ success: true, updatedCount, totalChecked: publishedWithIG.length, data });
   } catch (e) {
     return res.status(500).json({ success: false, error: e.message });
+  } finally {
+    syncingMetrics = false;
   }
 });
 
