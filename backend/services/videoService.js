@@ -55,6 +55,7 @@ class VideoService {
    * @returns {Promise<boolean>}
    */
   async _validateMediaUrl(url) {
+    if (typeof url !== 'string' || !url.trim()) return false;
     // Skip validation for localhost URLs (always accessible during render)
     if (url.includes('localhost') || url.includes('127.0.0.1')) {
       return true;
@@ -78,7 +79,7 @@ class VideoService {
   async _validateSceneUrls(scenes) {
     const results = await Promise.allSettled(
       scenes.map(async (scene, i) => {
-        const url = scene.url || scene.imageUrl;
+        const url = scene?.url || scene?.imageUrl;
         const isValid = await this._validateMediaUrl(url);
         return { index: i, url, isValid };
       })
@@ -86,11 +87,11 @@ class VideoService {
 
     const valid = [];
     const invalid = [];
-    results.forEach((r) => {
+    results.forEach((r, index) => {
       if (r.status === 'fulfilled') {
         (r.value.isValid ? valid : invalid).push(r.value);
       } else {
-        invalid.push({ index: -1, url: 'unknown', isValid: false });
+        invalid.push({ index, url: 'unknown', isValid: false });
       }
     });
 
@@ -99,6 +100,16 @@ class VideoService {
     }
 
     return { valid, invalid };
+  }
+
+  _assertRenderOutput(outputPath) {
+    try {
+      const stat = fs.statSync(outputPath);
+      if (stat.isFile() && stat.size > 0) return;
+    } catch (_) { /* Missing output is a failed render even when the command exits zero. */ }
+    const error = new Error('Remotion no produjo un archivo de vídeo válido.');
+    error.code = 'VIDEO_RENDER_OUTPUT_MISSING';
+    throw error;
   }
 
   /**
@@ -134,6 +145,9 @@ class VideoService {
    * @param {{ bgmUrl?: string|null, bgmVolume?: number }} options
    */
   async renderSwarmReel(scenes, options = {}) {
+    if (!Array.isArray(scenes) || scenes.length === 0 || scenes.some(s => typeof s?.url !== 'string' || !s.url.trim())) {
+      throw new Error('Todas las escenas del Reel deben tener una URL válida.');
+    }
     const { exec } = require('child_process');
     const bgmUrl = options.bgmUrl || null;
     const bgmVolume = typeof options.bgmVolume === 'number' ? options.bgmVolume : 0.28;
@@ -141,14 +155,10 @@ class VideoService {
     // Validar URLs antes de renderizar
     console.log(`[VideoEngine] 🔍 Validando ${scenes.length} URLs de escenas...`);
     const { invalid } = await this._validateSceneUrls(scenes);
-    const validScenes = scenes.filter((_, i) => !invalid.find(inv => inv.index === i));
-
-    if (validScenes.length === 0) {
-      throw new Error('Ninguna URL de escena es accesible. Abortando render.');
+    if (invalid.length > 0) {
+      throw new Error('Hay escenas inaccesibles. No se puede montar un Reel incompleto.');
     }
-    if (validScenes.length < scenes.length) {
-      console.warn(`[VideoEngine] Continuando con ${validScenes.length}/${scenes.length} escenas válidas.`);
-    }
+    const validScenes = scenes;
 
     return new Promise((resolve, reject) => {
       const enginePath = path.resolve(__dirname, '../../video-engine');
@@ -157,7 +167,6 @@ class VideoService {
       const outputPath = path.resolve(__dirname, '../output', outputFilename);
       
       const sanitizedScenes = validScenes
-        .filter(s => s.url && typeof s.url === 'string' && s.url.length > 0)
         .map(s => ({
           url: s.url,
           title: s.title || '',
@@ -200,6 +209,7 @@ class VideoService {
           return;
         }
         
+        try { this._assertRenderOutput(outputPath); } catch (outputError) { reject(outputError); return; }
         console.log(`[VideoEngine] ✅ SwarmReel completado en ${elapsed}s: ${outputFilename}`);
         if (stdout) console.log(`[VideoEngine] STDOUT (últimas 300 chars):\n${stdout.slice(-300)}`);
         this.extractVideoThumbnail(outputPath)
@@ -273,13 +283,16 @@ class VideoService {
    * Renderiza un Audio Reel usando Remotion con audio + imágenes sincronizadas + subtítulos.
    */
   async renderAudioReel(scenes, audioPath, totalDuration) {
+    if (!Array.isArray(scenes) || scenes.length === 0 || scenes.some(s => typeof s?.imageUrl !== 'string' || !s.imageUrl.trim())) {
+      throw new Error('Todas las escenas del Audio Reel deben tener una imagen válida.');
+    }
     const { exec } = require('child_process');
 
     // Validar URLs de escenas
     console.log(`[VideoEngine] 🔍 Validando ${scenes.length} URLs de escenas (Audio Reel)...`);
     const { invalid } = await this._validateSceneUrls(scenes);
     if (invalid.length > 0) {
-      console.warn(`[VideoEngine] ${invalid.length} URLs inválidas en Audio Reel. Continuando con las válidas.`);
+      throw new Error('Hay imágenes inaccesibles. No se puede montar un Audio Reel incompleto.');
     }
 
     return new Promise((resolve, reject) => {
@@ -350,6 +363,7 @@ class VideoService {
           return;
         }
 
+        try { this._assertRenderOutput(outputPath); } catch (outputError) { reject(outputError); return; }
         console.log(`[VideoEngine] ✅ Audio Reel completado en ${elapsed}s: ${outputFilename}`);
         this.extractVideoThumbnail(outputPath)
           .then((thumb) => resolve({ url: `/output/${outputFilename}`, thumbnail: thumb?.url || null }))

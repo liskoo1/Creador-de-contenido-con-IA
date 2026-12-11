@@ -81,11 +81,11 @@ class Agent {
         
       } catch (error) {
         lastError = error;
-        const isRetryable = error.message?.includes('503') || 
+        const isRetryable = error.retryable !== false && error.outcomeUnknown !== true && (error.message?.includes('503') ||
                            error.message?.includes('429') || 
                            error.message?.includes('RESOURCE_EXHAUSTED') ||
                            error.message?.includes('UNAVAILABLE') ||
-                           error.message?.includes('timeout');
+                           error.message?.includes('timeout'));
         
         if (!isRetryable || attempt === this.maxRetries) {
           const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
@@ -131,8 +131,17 @@ class Agent {
   }
 
   _assertValidMediaResult(result, provider, mediaLabel = 'medio') {
-    if (!result || result.success === false || !result.url) {
-      throw new Error(result?.error || `${provider} no devolvió una URL de ${mediaLabel} válida.`);
+    if (!result || result.success === false || result.mock === true || typeof result.url !== 'string' || !result.url.trim()) {
+      const error = new Error(result?.mock === true
+        ? `${provider} devolvió un ${mediaLabel} simulado; no se puede usar como generación real.`
+        : result?.error || `${provider} no devolvió una URL de ${mediaLabel} válida.`);
+      // Preserve diagnostics, never the request/response body or arbitrary provider fields.
+      for (const key of ['provider', 'code', 'status', 'httpStatus', 'requestId', 'retryable', 'outcomeUnknown', 'operation', 'stage', 'elapsedMs']) {
+        if (result?.[key] !== undefined) error[key] = result[key];
+      }
+      // A paid media POST must not be repeated by the generic text retry policy.
+      if (provider === 'Poe') error.retryable = false;
+      throw error;
     }
     return result;
   }

@@ -30,6 +30,7 @@ const agroImageService = require('./services/agroImageService');
 const productContextService = require('./services/productContextService');
 const instagramPublisher = require('./automation/instagramPublisher');
 const experimentService = require('./services/experimentService');
+const { assertWorkflowResult } = require('./services/workflowResultService');
 
 /** Candado en memoria: evita doble publicación concurrente del mismo postId (doble clic email). */
 const activePublishLocks = new Set();
@@ -609,6 +610,9 @@ app.post('/api/create', async (req, res) => {
   orchestrator.runFullWorkflow(briefing, brandContext, contentType, mediaType, aspectRatio, externalReferences, refMode, engineMode, imageModel, projectId)
     .then(result => {
       clearTimeout(timeoutHandle);
+      // A late provider response must not overwrite an already terminal timeout.
+      if (projects.get(projectId)?.status !== 'processing') return;
+      assertWorkflowResult(result, { contentType, mediaType });
       const savedPost = postService.save({
         briefing,
         contentType,
@@ -623,7 +627,8 @@ app.post('/api/create', async (req, res) => {
     .catch(err => {
       clearTimeout(timeoutHandle);
       console.error("Workflow Error:", err);
-      projects.set(projectId, { id: projectId, status: 'failed', error: err.message });
+      if (projects.get(projectId)?.status !== 'processing') return;
+      projects.set(projectId, { id: projectId, status: 'failed', error: err.message, errorCode: err.code });
     });
 
   res.json({ projectId });
@@ -645,6 +650,7 @@ app.post('/api/create-audio-reel', uploadAudio.single('audioFile'), async (req, 
 
   orchestrator.runAudioReelWorkflow(audioPath, aspectRatio || '9:16', imageModel || 'google')
     .then(result => {
+      assertWorkflowResult(result, { contentType: 'audio-reel' });
       const savedPost = postService.save({
         briefing: '[Audio Reel] ' + req.file.originalname,
         contentType: 'audio-reel',
@@ -658,7 +664,7 @@ app.post('/api/create-audio-reel', uploadAudio.single('audioFile'), async (req, 
     })
     .catch(err => {
       console.error("Audio Reel Workflow Error:", err);
-      projects.set(projectId, { id: projectId, status: 'failed', error: err.message });
+      projects.set(projectId, { id: projectId, status: 'failed', error: err.message, errorCode: err.code });
     });
 
   res.json({ projectId });

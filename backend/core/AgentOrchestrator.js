@@ -13,6 +13,33 @@ const OUTPUT_DIR = path.join(__dirname, '../output');
 // Emisor global de progreso para SSE
 const progressEmitter = new EventEmitter();
 
+function hasMediaUrl(result) {
+  return result?.success !== false && result?.mock !== true && typeof result?.url === 'string' && result.url.trim().length > 0;
+}
+
+function safeFailureMetadata(cause) {
+  const metadata = {};
+  for (const field of ['provider', 'code', 'httpStatus', 'status', 'requestId', 'retryable', 'outcomeUnknown', 'operation', 'stage', 'elapsedMs']) {
+    if (['string', 'number', 'boolean'].includes(typeof cause?.[field])) metadata[field] = cause[field];
+  }
+  return metadata;
+}
+
+function workflowError(code, message, cause) {
+  const error = new Error(message, cause ? { cause } : undefined);
+  error.code = code;
+  // Only operational metadata is exposed; provider bodies/prompts stay out of the contract.
+  const { code: upstreamCode, ...metadata } = safeFailureMetadata(cause);
+  Object.assign(error, metadata);
+  return error;
+}
+
+function requireMediaResult(result) {
+  if (!hasMediaUrl(result)) {
+    throw workflowError('VIDEO_RESULT_INVALID', 'La generación de vídeo no devolvió un resultado válido con URL.');
+  }
+}
+
 /**
  * Orquestador del Enjambre de Agentes.
  */
@@ -359,7 +386,8 @@ Devuelve JSON:
             videoTask: singleLock ? 'reference_to_video' : 'text_to_video',
             videoProvider: resolvedVideoProvider
           });
-          if (videoData && videoData.url) {
+          requireMediaResult(videoData);
+          if (hasMediaUrl(videoData)) {
             // Direct: publicar el MP4 de Veo sin Remotion (preserva audio/lip-sync)
             projectState.video = {
               url: videoData.url,
@@ -373,7 +401,7 @@ Devuelve JSON:
             projectState.characterLock = null;
             console.log(`[Swarm] ✅ Clip directo Veo listo (hasAudio=${videoData.hasAudio}).`);
           }
-        } catch (err) { console.error(`[Swarm] Error Veo:`, err); }
+        } catch (err) { console.error(`[Swarm] Error Veo:`, err); throw err; }
 
       } else if (isMultiScene && engineMode === 'remotion') {
         // === RUTA B: MÚLTIPLES CLIPS + MONTAJE CON REMOTION ===
@@ -435,6 +463,9 @@ Devuelve JSON:
           }
         `, { briefing: effectiveBriefing });
 
+        if (!Array.isArray(remotionPlan?.scenes) || remotionPlan.scenes.length === 0) {
+          throw workflowError('VIDEO_SCENES_INCOMPLETE', 'El planificador no devolvió escenas para el Reel.');
+        }
         const planCheck = this._validateRemotionPlan(remotionPlan);
         if (planCheck.warnings.length) {
           console.warn(`[Remotion] Checklist plan: ${planCheck.warnings.join(' | ')}`);
@@ -490,6 +521,7 @@ Devuelve JSON:
 
         // Generación: escenas con persona SECUENCIALES; B-roll en paralelo
         const resultsByIndex = new Array(totalScenes).fill(null);
+        const sceneErrors = new Array(totalScenes).fill(null);
 
         // Talking (con diálogo) → secuencial + reference image
         // B-roll → paralelo (el CHARACTER LOCK textual sigue en el prompt)
@@ -517,6 +549,7 @@ Devuelve JSON:
             resultsByIndex[i] = data;
             console.log(`[Remotion] Telemetría escena ${i + 1}: hasAudio=${data?.hasAudio} dialog=${!!sp.spokenDialog} ref=${!!characterLockPath}`);
           } catch (e) {
+            sceneErrors[i] = e;
             console.error(`[Remotion] Error escena ${i + 1}:`, e.message);
           }
           emitProgress('generating', `Escena ${i + 1}/${totalScenes}`, i + 1, totalScenes);
@@ -542,6 +575,7 @@ Devuelve JSON:
                 console.log(`[Remotion] Telemetría escena ${i + 1}: hasAudio=${data?.hasAudio} dialog=false ref=${!!characterLockPath}`);
                 return { index: i, data };
               } catch (e) {
+                sceneErrors[i] = e;
                 console.error(`[Remotion] Error escena ${i + 1}:`, e.message);
                 return { index: i, data: null };
               }
@@ -559,6 +593,7 @@ Devuelve JSON:
               );
               return { index: i, data };
             } catch (e) {
+              sceneErrors[i] = e;
               return { index: i, data: null };
             }
           });
@@ -570,9 +605,19 @@ Devuelve JSON:
           }
         }
 
+        const failedScenes = plannedScenes.flatMap((scene, i) => hasMediaUrl(resultsByIndex[i]) ? [] : [{
+          scene: i + 1, role: scene.spokenDialog ? 'talking' : 'broll', ...safeFailureMetadata(sceneErrors[i])
+        }]);
+        if (totalScenes === 0 || failedScenes.length > 0) {
+          const error = workflowError('VIDEO_SCENES_INCOMPLETE',
+            `No se pudieron generar todas las escenas del vídeo (${totalScenes - failedScenes.length}/${totalScenes}). No se ha montado el Reel.`,
+            sceneErrors.find(Boolean));
+          error.failedScenes = failedScenes;
+          throw error;
+        }
+
         for (let i = 0; i < totalScenes; i++) {
           const data = resultsByIndex[i];
-          if (!data?.url) continue;
           const backgroundUrl = data.url;
           projectState.visuals.push(backgroundUrl);
           const sp = plannedScenes[i];
@@ -616,6 +661,7 @@ Devuelve JSON:
               bgmUrl,
               bgmVolume
             });
+            requireMediaResult(projectState.video);
             // Clips/imágenes de escena + character lock solo eran inputs del montaje final
             this._cleanupFiles([
               ...intermediateFiles,
@@ -629,7 +675,7 @@ Devuelve JSON:
               projectState.video.mood = track.mood;
               projectState.video.hasNativeDialog = hasAnyDialog;
             }
-          } catch (err) { console.error(`[Swarm] Error Remotion:`, err); }
+          } catch (err) { console.error(`[Swarm] Error Remotion:`, err); throw err; }
         }
       }
     } 
@@ -715,6 +761,7 @@ Devuelve JSON:
        if (imgData) projectState.visuals.push(imgData.url);
     }
 
+    if (contentType === 'video' || mediaType === 'video') requireMediaResult(projectState.video);
     console.log(`\x1b[32m[Swarm] MISION COMPLETADA.\x1b[0m`);
     return projectState;
   }
@@ -749,6 +796,9 @@ Devuelve JSON:
       throw err;
     }
 
+    if (!Array.isArray(audioData?.scenes) || audioData.scenes.length === 0) {
+      throw workflowError('VIDEO_SCENES_INCOMPLETE', 'La transcripción no devolvió escenas para el Audio Reel.');
+    }
     projectState.content = {
       text: audioData.scenes.map(s => s.transcript).join(' '),
       scenes: audioData.scenes
@@ -788,7 +838,12 @@ Devuelve JSON:
         brandAssets.slice(0, 2)
       );
 
-      if (imgData) {
+      if (!hasMediaUrl(imgData)) {
+        const error = workflowError('VIDEO_SCENES_INCOMPLETE', `Falta la imagen de la escena ${i + 1} del Audio Reel.`);
+        error.failedScenes = [{ scene: i + 1, role: 'image' }];
+        throw error;
+      }
+      if (hasMediaUrl(imgData)) {
         projectState.visuals.push(imgData.url);
         scenesWithImages.push({
           ...scene,
@@ -807,15 +862,18 @@ Devuelve JSON:
           audioPath,
           audioData.totalDuration
         );
+        requireMediaResult(projectState.video);
         console.log(`[Swarm] ✅ Audio Reel renderizado: ${projectState.video.url}`);
         // Limpiar imágenes de escenas intermedias tras render exitoso
         this._cleanupFiles(intermediateImages);
         projectState.visuals = projectState.video ? [projectState.video.url] : [];
       } catch (err) {
         console.error(`[Swarm] Error en render Remotion:`, err.message);
+        throw err;
       }
     }
 
+    requireMediaResult(projectState.video);
     console.log(`\x1b[32m[Swarm] MISION AUDIO REEL COMPLETADA.\x1b[0m`);
     return projectState;
   }

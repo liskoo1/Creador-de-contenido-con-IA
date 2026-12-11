@@ -1208,7 +1208,7 @@ async function pollStatus(projectId) {
             clearInterval(interval);
             updateStatus('MISSION_OVER', 'completed');
             displayResults(project.data);
-        } else if (project.status === 'failed') {
+        } else if (project.status === 'failed' || project.status === 'timeout') {
             clearInterval(interval);
             updateStatus('FAILED', 'failed');
             alert(project.error);

@@ -9,7 +9,7 @@ if (!fs.existsSync(OUTPUT_POE_DIR)) {
 
 // Modelos por defecto validados en el catálogo oficial de Poe
 const DEFAULT_IMAGE_MODEL = 'nano-banana-2.1';
-const DEFAULT_VIDEO_MODEL = 'gemini-omni-1.1-flash';
+const DEFAULT_VIDEO_MODEL = 'gemini-omni-1.2-flash';
 
 // Reserva preventiva de puntos para evitar gastar sin saldo suficiente
 const DEFAULT_PILOT_POINTS_RESERVE = 40000;
@@ -33,9 +33,12 @@ const ALLOWED_MIME_TYPES = new Set([
 class PoeService {
   constructor(options = {}) {
     this.apiKey = options.apiKey || process.env.POE_API_KEY || '';
-    this.apiBase = (options.apiBase || process.env.POE_API_BASE || 'https://api.poe.com').replace(/\/+$/, '');
+    this.fetch = options.fetch || ((...args) => fetch(...args));
+    this.apiBase = (options.apiBase || process.env.POE_API_BASE || 'https://api.poe.com').trim().replace(/\/+$/, '').replace(/\/v1$/i, '');
     this.defaultImageModel = options.defaultImageModel || DEFAULT_IMAGE_MODEL;
-    this.defaultVideoModel = options.defaultVideoModel || DEFAULT_VIDEO_MODEL;
+    const videoModel = Object.hasOwn(options, 'defaultVideoModel') ? options.defaultVideoModel :
+      (process.env.POE_VIDEO_MODEL !== undefined ? process.env.POE_VIDEO_MODEL : DEFAULT_VIDEO_MODEL);
+    this.defaultVideoModel = typeof videoModel === 'string' ? videoModel.trim() : null;
     this.outputDir = options.outputDir || OUTPUT_POE_DIR;
     const localPort = process.env.PORT || 3001;
     this.serverUrl = (options.serverUrl || process.env.LOCAL_SERVER_URL || `http://localhost:${localPort}`).replace(/\/+$/, '');
@@ -55,8 +58,9 @@ class PoeService {
    */
   async getModelsCatalog() {
     try {
-      const res = await fetch(`${this.apiBase}/v1/models`, {
+      const res = await this.fetch(`${this.apiBase}/v1/models`, {
         method: 'GET',
+        signal: AbortSignal.timeout(15000),
         headers: {
           'Accept': 'application/json'
         }
@@ -65,23 +69,28 @@ class PoeService {
       if (!res.ok) {
         return {
           success: false,
-          status: res.status,
-          error: `Error consultando catálogo de Poe: HTTP ${res.status} ${res.statusText}`
+          status: res.status, httpStatus: res.status, requestId: this._requestId(res),
+          error: `Error consultando catálogo de Poe: HTTP ${res.status}`
         };
       }
 
       const body = await res.json();
-      const models = Array.isArray(body) ? body : (body.data || []);
+      const models = Array.isArray(body) ? body : body?.data;
+      if (!Array.isArray(models) || models.some(model => !model || typeof model.id !== 'string' || !model.id.trim())) {
+        return { success: false, code: 'POE_CATALOG_INVALID', httpStatus: res.status,
+          error: 'El catálogo de Poe no tiene un formato válido.' };
+      }
 
       return {
         success: true,
         total: models.length,
-        models
+        models, httpStatus: res.status, requestId: this._requestId(res)
       };
     } catch (e) {
       return {
         success: false,
-        error: `Fallo de red al consultar catálogo de Poe: ${e.message}`
+        httpStatus: null,
+        error: 'No se pudo consultar o interpretar el catálogo de Poe.'
       };
     }
   }
@@ -93,7 +102,7 @@ class PoeService {
     const catalogResult = await this.getModelsCatalog();
     if (!catalogResult.success) return catalogResult;
 
-    const found = catalogResult.models.find(m => (m.id || m.name) === modelId);
+    const found = catalogResult.models.find(m => m.id.toLowerCase() === String(modelId).trim().toLowerCase());
     if (!found) {
       return {
         success: false,
@@ -105,6 +114,29 @@ class PoeService {
       success: true,
       model: found
     };
+  }
+
+  async _preflightVideoModel(requestedModel) {
+    const validName = typeof requestedModel === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(requestedModel.trim());
+    const requested = validName ? requestedModel.trim() : null;
+    const fail = (code, httpStatus = null, requestId = null) => ({
+      ...this._generationFailure({ operation: 'generateVideo', stage: 'catalog', code, httpStatus, requestId }),
+      requestedModel: requested, appliedModel: null
+    });
+    if (!validName) return fail('POE_VIDEO_MODEL_INVALID');
+    let catalog;
+    try { catalog = await this.getModelsCatalog(); } catch { return fail('POE_CATALOG_UNAVAILABLE'); }
+    if (!catalog?.success || !Array.isArray(catalog.models)) {
+      return fail(catalog?.code === 'POE_CATALOG_INVALID' ? 'POE_CATALOG_INVALID' : 'POE_CATALOG_UNAVAILABLE', catalog?.httpStatus ?? null, catalog?.requestId ?? null);
+    }
+    const matches = catalog.models.filter(model => typeof model?.id === 'string' && model.id.toLowerCase() === requested.toLowerCase());
+    if (matches.length === 0) return fail('POE_VIDEO_MODEL_UNAVAILABLE', catalog.httpStatus ?? null);
+    if (matches.length !== 1) return fail('POE_CATALOG_INVALID', catalog.httpStatus ?? null);
+    const descriptor = matches[0];
+    if (!Array.isArray(descriptor.architecture?.output_modalities) || !descriptor.architecture.output_modalities.includes('video')) {
+      return fail('POE_VIDEO_MODALITY_REQUIRED', catalog.httpStatus ?? null);
+    }
+    return { success: true, requestedModel: requested, appliedModel: descriptor.id };
   }
 
   /**
@@ -122,8 +154,9 @@ class PoeService {
     }
 
     try {
-      const res = await fetch(`${this.apiBase}/usage/current_balance`, {
+      const res = await this.fetch(`${this.apiBase}/usage/current_balance`, {
         method: 'GET',
+        signal: AbortSignal.timeout(15000),
         headers: {
           'Authorization': `Bearer ${this.apiKey.trim()}`,
           'Accept': 'application/json'
@@ -134,6 +167,8 @@ class PoeService {
         return {
           success: false,
           status: 401,
+          httpStatus: 401,
+          requestId: this._requestId(res),
           error: 'Credencial de Poe inválida o expirada (HTTP 401).'
         };
       }
@@ -142,6 +177,8 @@ class PoeService {
         return {
           success: false,
           status: res.status,
+          httpStatus: res.status,
+          requestId: this._requestId(res),
           error: `Error consultando saldo de Poe: HTTP ${res.status}`
         };
       }
@@ -161,7 +198,8 @@ class PoeService {
           success: false,
           status: 502,
           error: 'Respuesta de Poe sin campo de saldo reconocible (current_point_balance ausente).',
-          data
+          httpStatus: res.status,
+          requestId: this._requestId(res)
         };
       }
 
@@ -174,7 +212,8 @@ class PoeService {
     } catch (e) {
       return {
         success: false,
-        error: `Error de red consultando saldo de Poe: ${e.message}`
+        httpStatus: null,
+        error: 'Error de red consultando saldo de Poe.'
       };
     }
   }
@@ -374,77 +413,92 @@ class PoeService {
     return this._fileToDataUri(localPath);
   }
 
-  async _requestImageGeneration({ prompt, model, aspectRatio, imageSize, refUrl = null }) {
-    const userContent = [];
-    userContent.push({ type: 'text', text: prompt.trim() });
-    if (refUrl) {
-      userContent.push({
-        type: 'image_url',
-        image_url: { url: refUrl }
-      });
-    }
+  _requestId(response) {
+    const value = response?.headers?.get?.('x-request-id');
+    // Treat response headers as untrusted; do not retain credentials or arbitrary text.
+    return typeof value === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/.test(value) &&
+      !(this.apiKey && value.includes(this.apiKey.trim())) ? value : null;
+  }
 
-    const payload = {
-      model,
-      messages: [
-        { role: 'user', content: userContent.length === 1 ? userContent[0].text : userContent }
-      ],
-      stream: false,
-      temperature: 0.7,
-      parameters: {
-        aspect_ratio: aspectRatio,
-        image_size: imageSize
-      }
+  _generationFailure({ operation, stage = 'generation', code = 'POE_HTTP_ERROR',
+    status = null, httpStatus = status, requestId = null, outcomeUnknown = false,
+    elapsedMs = 0 } = {}) {
+    const messages = {
+      POE_HTTP_ERROR: `Poe no pudo completar la solicitud${httpStatus ? ` (HTTP ${httpStatus})` : ''}.`,
+      POE_TIMEOUT: 'La solicitud de generación a Poe excedió el tiempo de espera.',
+      POE_NETWORK_ERROR: 'No se pudo confirmar la respuesta de generación de Poe.',
+      POE_INVALID_RESPONSE: 'Poe devolvió una respuesta de generación no válida.',
+      POE_MEDIA_MISSING: 'Poe respondió sin un archivo multimedia descargable.',
+      POE_DOWNLOAD_FAILED: 'No se pudo descargar o verificar el archivo generado por Poe.',
+      POE_REFERENCE_ERROR: 'No se pudo preparar la referencia visual para Poe.',
+      POE_BALANCE_UNAVAILABLE: 'Imposible verificar saldo en Poe antes de generar.',
+      POE_INSUFFICIENT_BALANCE: 'Saldo insuficiente para generar con Poe.',
+      POE_NOT_CONFIGURED: 'POE_API_KEY no configurada para generar con Poe.',
+      POE_VIDEO_MODEL_INVALID: 'El identificador del modelo de vídeo de Poe no es válido.',
+      POE_CATALOG_UNAVAILABLE: 'Imposible verificar el catálogo de Poe antes de generar vídeo.',
+      POE_CATALOG_INVALID: 'El catálogo de Poe no tiene un formato válido.',
+      POE_VIDEO_MODEL_UNAVAILABLE: 'El modelo de vídeo solicitado no figura en el catálogo público de Poe.',
+      POE_VIDEO_MODALITY_REQUIRED: 'El modelo solicitado no declara salida de vídeo en el catálogo de Poe.',
+      POE_PROMPT_REQUIRED: operation === 'generateImage' ? 'El prompt de imagen es obligatorio.' : 'El prompt de vídeo es obligatorio.'
     };
+    return { success: false, provider: 'poe', operation, stage, code, status,
+      httpStatus, requestId, retryable: false, outcomeUnknown, elapsedMs,
+      error: messages[code] || 'No se pudo completar la generación en Poe.' };
+  }
 
-    const res = await fetch(`${this.apiBase}/v1/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${this.apiKey.trim()}`,
-        'Content-Type': 'application/json',
-        'Accept': 'application/json'
-      },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(60000)
+  async _requestMediaGeneration(payload, { operation, extension, timeoutMs, metadata }) {
+    const started = Date.now();
+    let stage = 'generation';
+    let status = null;
+    let requestId = null;
+    const fail = (code, outcomeUnknown = true) => this._generationFailure({
+      operation, stage, code, status, httpStatus: status, requestId,
+      outcomeUnknown, elapsedMs: Date.now() - started
     });
+    // Exactly one POST. A failed/ambiguous paid request must be reconciled before resubmission.
+    try {
+      const res = await this.fetch(`${this.apiBase}/v1/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${this.apiKey.trim()}`,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json'
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeoutMs)
+      });
+      status = res.status;
+      requestId = this._requestId(res);
+      if (!res.ok) {
+        // Do not return or log provider HTML, traces, prompts, signed URLs or credentials.
+        return fail('POE_HTTP_ERROR', status >= 500 || status === 408);
+      }
+      stage = 'response';
+      const responseData = await res.json();
+      const mediaUrl = this.extractMediaUrl(responseData);
+      if (!mediaUrl) return fail('POE_MEDIA_MISSING');
+      stage = 'download';
+      const downloaded = await this.downloadMediaFile(mediaUrl, extension);
+      const inspection = extension === '.mp4' ? await this.inspectVideoFile(downloaded.localPath) : null;
+      return { success: true, model: payload.model, ...metadata,
+        path: downloaded.localPath, url: downloaded.publicUrl, remoteUrl: mediaUrl,
+        ...(inspection ? { hasAudio: inspection.hasAudio, duration: inspection.duration,
+          audioCodec: inspection.audioCodec, engine: 'gemini-omni-poe', thumbnail: null } : {}) };
+    } catch (error) {
+      const code = stage === 'download' ? 'POE_DOWNLOAD_FAILED' :
+        stage === 'response' ? 'POE_INVALID_RESPONSE' :
+        ['TimeoutError', 'AbortError'].includes(error?.name) ? 'POE_TIMEOUT' : 'POE_NETWORK_ERROR';
+      return fail(code);
+    }
+  }
 
-    if (res.status === 401) {
-      return { success: false, status: 401, error: 'Credencial POE_API_KEY no autorizada (HTTP 401).' };
-    }
-    if (res.status === 402) {
-      return { success: false, status: 402, error: 'Saldo de cuenta Poe insuficiente (HTTP 402).' };
-    }
-    if (res.status === 429) {
-      return { success: false, status: 429, error: 'Límite de peticiones de Poe alcanzado (HTTP 429).' };
-    }
-    if (!res.ok) {
-      const rawErr = await res.text();
-      const errText = rawErr.substring(0, 200);
-      return { success: false, status: res.status, error: `Error de Poe API: HTTP ${res.status} - ${errText}` };
-    }
-
-    const responseData = await res.json();
-    const mediaUrl = this.extractMediaUrl(responseData);
-
-    if (!mediaUrl) {
-      return {
-        success: false,
-        error: 'Poe devolvió respuesta exitosa pero sin medio descargable.',
-        rawResponse: responseData
-      };
-    }
-
-    const downloaded = await this.downloadMediaFile(mediaUrl, '.png');
-    return {
-      success: true,
-      model,
-      path: downloaded.localPath,
-      url: downloaded.publicUrl,
-      aspectRatio,
-      imageSize,
-      remoteUrl: mediaUrl,
-      costPoints: ESTIMATED_IMAGE_POINTS
-    };
+  async _requestImageGeneration({ prompt, model, aspectRatio, imageSize, refUrl = null }) {
+    const userContent = [{ type: 'text', text: prompt.trim() }];
+    if (refUrl) userContent.push({ type: 'image_url', image_url: { url: refUrl } });
+    const payload = { model, messages: [{ role: 'user', content: refUrl ? userContent : prompt.trim() }],
+      stream: false, temperature: 0.7, parameters: { aspect_ratio: aspectRatio, image_size: imageSize } };
+    return this._requestMediaGeneration(payload, { operation: 'generateImage', extension: '.png', timeoutMs: 60000,
+      metadata: { aspectRatio, imageSize, costPoints: ESTIMATED_IMAGE_POINTS } });
   }
 
   buildImagePayload(prompt, {
@@ -513,7 +567,7 @@ class PoeService {
     mock = false
   }) {
     if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
-      return { success: false, error: 'El prompt de imagen es obligatorio.' };
+      return this._generationFailure({ operation: 'generateImage', stage: 'validation', code: 'POE_PROMPT_REQUIRED', status: 400, httpStatus: null });
     }
 
     // Modo mock explícito para pruebas controladas
@@ -539,45 +593,25 @@ class PoeService {
 
     // Sin clave en producción: bloqueo explícito para evitar simulaciones engañosas
     if (!this.hasApiKey()) {
-      return {
-        success: false,
-        status: 401,
-        error: 'POE_API_KEY no configurada. Configure su credencial en .env para generar imágenes reales con Poe.'
-      };
+      return this._generationFailure({ operation: 'generateImage', stage: 'validation', code: 'POE_NOT_CONFIGURED', status: 401, httpStatus: null });
     }
 
-    // Validación preventiva de saldo antes de disparar la generación (Fail-Closed)
-    const balanceRes = await this.getBalance();
-    if (!balanceRes.success || typeof balanceRes.balance !== 'number') {
-      return {
-        success: false,
-        status: balanceRes.status || 500,
-        error: `Imposible verificar saldo en Poe antes de generar imagen: ${balanceRes.error || balanceRes.message || 'Saldo no confirmado'}`
-      };
+    // Balance reads are safe, but a preflight failure must never submit a generation POST.
+    let balanceRes;
+    try { balanceRes = await this.getBalance(); } catch { balanceRes = { success: false }; }
+    if (!balanceRes.success || !Number.isFinite(balanceRes.balance)) {
+      return this._generationFailure({ operation: 'generateImage', stage: 'balance', code: 'POE_BALANCE_UNAVAILABLE',
+        status: balanceRes.status || 502, httpStatus: balanceRes.httpStatus ?? null, requestId: balanceRes.requestId || null });
     }
     if (balanceRes.balance < ESTIMATED_IMAGE_POINTS) {
-      return {
-        success: false,
-        status: 402,
-        error: `Saldo insuficiente en Poe (${balanceRes.balance} puntos disponibles, requeridos ~${ESTIMATED_IMAGE_POINTS}).`
-      };
+      return this._generationFailure({ operation: 'generateImage', stage: 'balance', code: 'POE_INSUFFICIENT_BALANCE', status: 402, httpStatus: null });
     }
 
     try {
       const refUrl = this._resolveReferenceImageUrl(referenceImage);
-      let result = await this._requestImageGeneration({ prompt, model, aspectRatio, imageSize, refUrl });
-
-      if ((!result || !result.success) && refUrl && result?.status !== 401 && result?.status !== 402 && result?.status !== 429) {
-        console.warn(`[PoeService] ⚠️ Generación con imagen de referencia falló (${result?.error || 'sin medio'}). Reintentando solo con prompt...`);
-        result = await this._requestImageGeneration({ prompt, model, aspectRatio, imageSize, refUrl: null });
-      }
-
-      return result;
-    } catch (e) {
-      return {
-        success: false,
-        error: `Excepción en generación de imagen con Poe: ${e.message}`
-      };
+      return await this._requestImageGeneration({ prompt, model, aspectRatio, imageSize, refUrl });
+    } catch {
+      return this._generationFailure({ operation: 'generateImage', stage: 'reference', code: 'POE_REFERENCE_ERROR' });
     }
   }
 
@@ -625,7 +659,7 @@ class PoeService {
   }
 
   /**
-   * Generación de clip de vídeo mediante Gemini Omni 1.1 Flash en Poe.
+   * Generación de clip de vídeo mediante el modelo configurado y verificado en Poe.
    * Contrato devuelto: { success, path, url, hasAudio, duration, audioCodec, engine, thumbnail }
    */
   async generateVideo({
@@ -638,7 +672,7 @@ class PoeService {
     mock = false
   }) {
     if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
-      return { success: false, error: 'El prompt de vídeo es obligatorio.' };
+      return this._generationFailure({ operation: 'generateVideo', stage: 'validation', code: 'POE_PROMPT_REQUIRED', status: 400, httpStatus: null });
     }
 
     // Modo mock explícito para pruebas automatizadas
@@ -668,28 +702,23 @@ class PoeService {
 
     // Sin clave en producción: bloqueo explícito para evitar simulaciones engañosas
     if (!this.hasApiKey()) {
-      return {
-        success: false,
-        status: 401,
-        error: 'POE_API_KEY no configurada. Configure su credencial en .env para generar clips reales con Poe.'
-      };
+      return this._generationFailure({ operation: 'generateVideo', stage: 'validation', code: 'POE_NOT_CONFIGURED', status: 401, httpStatus: null });
     }
 
-    // Validación preventiva de reserva de puntos (30.000 para clip de vídeo) - Fail-Closed
-    const balanceRes = await this.getBalance();
-    if (!balanceRes.success || typeof balanceRes.balance !== 'number') {
-      return {
-        success: false,
-        status: balanceRes.status || 500,
-        error: `Imposible verificar saldo en Poe antes de generar clip de vídeo: ${balanceRes.error || balanceRes.message || 'Saldo no confirmado'}`
-      };
+    // Safety policy: the exact requested video model must be listed now. Never auto-switch or retry.
+    const preflight = await this._preflightVideoModel(model);
+    if (!preflight.success) return preflight;
+    model = preflight.appliedModel;
+
+    // Balance reads are safe, but a preflight failure must never submit a generation POST.
+    let balanceRes;
+    try { balanceRes = await this.getBalance(); } catch { balanceRes = { success: false }; }
+    if (!balanceRes.success || !Number.isFinite(balanceRes.balance)) {
+      return this._generationFailure({ operation: 'generateVideo', stage: 'balance', code: 'POE_BALANCE_UNAVAILABLE',
+        status: balanceRes.status || 502, httpStatus: balanceRes.httpStatus ?? null, requestId: balanceRes.requestId || null });
     }
     if (balanceRes.balance < ESTIMATED_VIDEO_POINTS) {
-      return {
-        success: false,
-        status: 402,
-        error: `Saldo insuficiente para clip de vídeo (${balanceRes.balance} puntos disponibles, requeridos ~${ESTIMATED_VIDEO_POINTS}).`
-      };
+      return this._generationFailure({ operation: 'generateVideo', stage: 'balance', code: 'POE_INSUFFICIENT_BALANCE', status: 402, httpStatus: null });
     }
 
     try {
@@ -702,66 +731,13 @@ class PoeService {
         referenceImage: resolvedRef
       });
 
-      const res = await fetch(`${this.apiBase}/v1/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${this.apiKey.trim()}`,
-          'Content-Type': 'application/json',
-          'Accept': 'application/json'
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(90000)
-      });
-
-      if (res.status === 401) {
-        return { success: false, status: 401, error: 'Credencial POE_API_KEY no autorizada (HTTP 401).' };
-      }
-      if (res.status === 402) {
-        return { success: false, status: 402, error: 'Saldo de cuenta Poe insuficiente (HTTP 402).' };
-      }
-      if (res.status === 429) {
-        return { success: false, status: 429, error: 'Límite de peticiones de Poe alcanzado (HTTP 429).' };
-      }
-      if (!res.ok) {
-        const rawErr = await res.text();
-        const errText = rawErr.substring(0, 200);
-        return { success: false, status: res.status, error: `Error de Poe API: HTTP ${res.status} - ${errText}` };
-      }
-
-      const responseData = await res.json();
-      const mediaUrl = this.extractMediaUrl(responseData);
-
-      if (!mediaUrl) {
-        return {
-          success: false,
-          error: 'Poe devolvió respuesta exitosa pero sin clip de vídeo descargable.',
-          rawResponse: responseData
-        };
-      }
-
-      const downloaded = await this.downloadMediaFile(mediaUrl, '.mp4');
-      const inspection = await this.inspectVideoFile(downloaded.localPath);
-
-      return {
-        success: true,
-        model,
-        path: downloaded.localPath,
-        url: downloaded.publicUrl,
-        aspectRatio,
-        resolution,
-        hasAudio: inspection.hasAudio,
-        duration: inspection.duration,
-        audioCodec: inspection.audioCodec,
-        engine: 'gemini-omni-poe',
-        thumbnail: null,
-        remoteUrl: mediaUrl,
-        costPoints: ESTIMATED_VIDEO_POINTS
-      };
-    } catch (e) {
-      return {
-        success: false,
-        error: `Excepción en generación de vídeo con Poe: ${e.message}`
-      };
+      const result = await this._requestMediaGeneration(payload, { operation: 'generateVideo', extension: '.mp4', timeoutMs: 90000,
+        metadata: { aspectRatio, resolution, costPoints: ESTIMATED_VIDEO_POINTS } });
+      return { ...result, requestedModel: preflight.requestedModel, appliedModel: model,
+        // These are intentions; the chat payload deliberately contains no extra_body controls.
+        requestedMedia: { aspectRatio, resolution, task }, appliedMedia: null };
+    } catch {
+      return this._generationFailure({ operation: 'generateVideo', stage: 'reference', code: 'POE_REFERENCE_ERROR' });
     }
   }
 }

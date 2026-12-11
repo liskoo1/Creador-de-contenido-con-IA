@@ -1,0 +1,38 @@
+{
+  "runId": "0295dc81-200b-4138-9ed4-a6e49a04fce2",
+  "status": "failed",
+  "startedAt": "2026-12-11T08:47:49.394Z",
+  "generationPosts": 1,
+  "live": true,
+  "editorial": "Fixed public agricultural b-roll fixture; no business data or editorial AI called.",
+  "fixtures": [
+    "text",
+    "planner",
+    "brand",
+    "skills",
+    "bgm"
+  ],
+  "actual": [
+    "Agent video",
+    "PoeService",
+    "AgentOrchestrator workflow",
+    "Remotion"
+  ],
+  "aspectRatio": "9:16",
+  "resolution": "720p",
+  "requests": [
+    {
+      "operation": "generateVideo",
+      "submittedAt": "2026-12-11T08:47:50.003Z",
+      "httpStatus": 200,
+      "requestId": "req_poe_9389f784fc955ba17e8f48ad3c7fb4ba",
+      "elapsedMs": 57801
+    }
+  ],
+  "submittedAt": "2026-12-11T08:47:50.003Z",
+  "error": {
+    "code": "SMOKE_FAILED",
+    "status": 3165764104
+  },
+  "finishedAt": "2026-12-11T08:49:03.566Z"
+}

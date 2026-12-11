@@ -1,0 +1,57 @@
+{
+  "runId": "2c3ab509-a366-4fc6-9bee-c72d9139c461",
+  "status": "failed",
+  "startedAt": "2026-12-11T08:16:57.462Z",
+  "generationPosts": 1,
+  "live": true,
+  "editorial": "Fixed public agricultural b-roll fixture; no business data or editorial AI called.",
+  "fixtures": [
+    "text",
+    "planner",
+    "brand",
+    "skills",
+    "bgm"
+  ],
+  "actual": [
+    "Agent video",
+    "PoeService",
+    "AgentOrchestrator workflow",
+    "Remotion"
+  ],
+  "aspectRatio": "9:16",
+  "resolution": "720p",
+  "requests": [
+    {
+      "operation": "generateVideo",
+      "submittedAt": "2026-12-11T08:16:57.844Z",
+      "httpStatus": 500,
+      "elapsedMs": 136
+    }
+  ],
+  "submittedAt": "2026-12-11T08:16:57.844Z",
+  "error": {
+    "code": "VIDEO_SCENES_INCOMPLETE",
+    "provider": "poe",
+    "stage": "generation",
+    "httpStatus": 500,
+    "status": 500,
+    "retryable": false,
+    "outcomeUnknown": true,
+    "elapsedMs": 139
+  },
+  "failedScenes": [
+    {
+      "scene": 1,
+      "role": "broll",
+      "code": "POE_HTTP_ERROR",
+      "provider": "poe",
+      "stage": "generation",
+      "httpStatus": 500,
+      "status": 500,
+      "retryable": false,
+      "outcomeUnknown": true,
+      "elapsedMs": 139
+    }
+  ],
+  "finishedAt": "2026-12-11T08:16:57.983Z"
+}

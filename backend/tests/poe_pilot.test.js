@@ -6,25 +6,46 @@ const http = require('node:http');
 
 const poeService = require('../services/poeService');
 const { PoeService } = poeService;
+const catalogSnapshot = require('../../docs/workspace/evidence/POE-CATALOG-2026-12-11.json');
+const nanoBanana21Descriptor = {
+  id: 'nano-banana-2.1',
+  object: 'model',
+  architecture: {
+    input_modalities: ['text', 'image'],
+    output_modalities: ['text', 'image'],
+    modality: 'text,image->text,image'
+  },
+  parameters: [
+    { name: 'image_size', schema: { enum: ['1K', '2K', '4K'] }, default_value: '1K' },
+    { name: 'aspect_ratio', schema: { enum: ['1:1', '9:16', '16:9'] }, default_value: '1:1' }
+  ]
+};
+const capturedVideoCatalog = new PoeService({
+  fetch: async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ data: [catalogSnapshot.full1_2Descriptor, nanoBanana21Descriptor] })
+  })
+});
 
 describe('POE-001: Piloto de Contrato y Validación de Poe API', () => {
 
   // =========================================================================
-  // 1. Catálogo Oficial de Modelos (Nano Banana 2.1 y Gemini Omni 1.1 Flash)
+  // 1. Catálogo Oficial de Modelos (Nano Banana 2.1 y Gemini Omni 1.2 Flash)
   // =========================================================================
   describe('1. Catálogo Oficial de Modelos de Poe', () => {
     test('a) getModelsCatalog consulta y devuelve lista de modelos', async () => {
-      const result = await poeService.getModelsCatalog();
+      const result = await capturedVideoCatalog.getModelsCatalog();
       assert.ok(result.success, 'Debe consultar el catálogo exitosamente');
       assert.ok(Array.isArray(result.models), 'models debe ser un array');
       assert.ok(result.total > 0, 'Debe haber más de 0 modelos en el catálogo');
     });
 
-    test('b) gemini-omni-1.1-flash está presente y cuenta con especificación de vídeo', async () => {
-      const result = await poeService.getModelDescriptor('gemini-omni-1.1-flash');
-      assert.ok(result.success, 'gemini-omni-1.1-flash debe existir en el catálogo');
+    test('b) gemini-omni-1.2-flash está presente y cuenta con especificación de vídeo', async () => {
+      const result = await capturedVideoCatalog.getModelDescriptor('gemini-omni-1.2-flash');
+      assert.ok(result.success, 'gemini-omni-1.2-flash debe existir en el catálogo');
       const model = result.model;
-      assert.equal(model.id, 'gemini-omni-1.1-flash');
+      assert.equal(model.id, 'gemini-omni-1.2-flash');
       assert.deepEqual(model.architecture.output_modalities, ['video']);
 
       // Parámetros observados en el catálogo de Poe
@@ -39,7 +60,7 @@ describe('POE-001: Piloto de Contrato y Validación de Poe API', () => {
     });
 
     test('c) nano-banana-2.1 está presente y cuenta con especificación de imagen 1K / 9:16', async () => {
-      const result = await poeService.getModelDescriptor('nano-banana-2.1');
+      const result = await capturedVideoCatalog.getModelDescriptor('nano-banana-2.1');
       assert.ok(result.success, 'nano-banana-2.1 debe existir en el catálogo');
       const model = result.model;
       assert.equal(model.id, 'nano-banana-2.1');
@@ -272,11 +293,13 @@ describe('POE-001: Piloto de Contrato y Validación de Poe API', () => {
 
       assert.equal(result.success, false);
       assert.equal(result.status, 402);
-      assert.match(result.error, /Saldo insuficiente en Poe/);
+      assert.equal(result.code, 'POE_INSUFFICIENT_BALANCE');
+      assert.match(result.error, /Saldo insuficiente/);
     });
 
     test('c) Aborta con 402 si el saldo disponible es inferior a la reserva de vídeo (~30.000)', async () => {
       const client = new PoeService({ apiKey: 'fake_key' });
+      client.getModelsCatalog = () => capturedVideoCatalog.getModelsCatalog();
       // Saldo de 20.000 puntos (insuficiente para clip de vídeo de 30.000)
       client.getBalance = async () => ({ success: true, balance: 20000 });
 
@@ -287,11 +310,13 @@ describe('POE-001: Piloto de Contrato y Validación de Poe API', () => {
 
       assert.equal(result.success, false);
       assert.equal(result.status, 402);
-      assert.match(result.error, /Saldo insuficiente para clip de vídeo/);
+      assert.equal(result.code, 'POE_INSUFFICIENT_BALANCE');
+      assert.match(result.error, /Saldo insuficiente/);
     });
 
     test('d) Fail-Closed: aborta la generación si getBalance() falla o devuelve error', async () => {
       const client = new PoeService({ apiKey: 'fake_key' });
+      client.getModelsCatalog = () => capturedVideoCatalog.getModelsCatalog();
       // Simula fallo de red o estado indeterminado de saldo
       client.getBalance = async () => ({ success: false, status: 500, error: 'Connection reset by peer' });
 
@@ -378,7 +403,7 @@ describe('POE-001: Piloto de Contrato y Validación de Poe API', () => {
 
       assert.equal(result.success, true);
       assert.equal(result.mock, true);
-      assert.equal(result.model, 'gemini-omni-1.1-flash');
+      assert.equal(result.model, 'gemini-omni-1.2-flash');
       assert.equal(result.aspectRatio, '9:16');
       assert.equal(result.resolution, '720p');
       assert.equal(result.duration, 8.0);
@@ -428,7 +453,7 @@ describe('POE-001: Piloto de Contrato y Validación de Poe API', () => {
         task: 'text_to_video'
       });
 
-      assert.equal(payload.model, 'gemini-omni-1.1-flash');
+      assert.equal(payload.model, 'gemini-omni-1.2-flash');
       assert.equal(payload.stream, false);
       assert.strictEqual(payload.aspect_ratio, undefined, 'aspect_ratio no debe enviarse en body porque videos_api lo rechaza');
       assert.strictEqual(payload.resolution, undefined, 'resolution no debe enviarse en body');

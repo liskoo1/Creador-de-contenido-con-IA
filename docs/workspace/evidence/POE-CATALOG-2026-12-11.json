@@ -1,0 +1,179 @@
+{
+  "fetchedAt": "2026-12-11T08:23:27.860680+00:00",
+  "url": "https://api.poe.com/v1/models",
+  "httpStatus": 200,
+  "totalModels": 287,
+  "requestedModel": "gemini-omni-1.1-flash",
+  "requested1_1ExactMatches": [],
+  "requested1_1CaseInsensitiveMatchCount": 0,
+  "relevantOmni": [
+    {
+      "id": "gemini-omni-1.2-flash",
+      "object": "model",
+      "created": 1793910443396,
+      "description": "Google's Gemini Omni 1.2 Flash generates and edits videos up to 15 seconds from text, images, or video, with improved reference following, character consistency, and natural dialogue.",
+      "owned_by": "Google",
+      "root": "gemini-omni-1.2-flash",
+      "architecture": {
+        "input_modalities": [
+          "text",
+          "image",
+          "video"
+        ],
+        "output_modalities": [
+          "video"
+        ],
+        "modality": "text,image,video->video"
+      },
+      "supported_features": [],
+      "supported_endpoints": [],
+      "pricing": {
+        "prompt": "0.0000015152",
+        "completion": "0.0000090909",
+        "image": null,
+        "request": null,
+        "input_cache_read": null,
+        "input_cache_write": null
+      },
+      "context_window": {
+        "context_length": 131072,
+        "max_output_tokens": null
+      },
+      "context_length": 131072,
+      "metadata": {
+        "display_name": "Gemini-Omni-1.2-Flash",
+        "image": {
+          "url": "https://qph.cf2.poecdn.net/main-thumb-pb-7184698-200-sinfbqhojvznetgyuojjgyfzqwsyiche.jpeg",
+          "alt": "Gemini-Omni-1.2-Flash model icon",
+          "width": 200,
+          "height": 200
+        },
+        "url": "https://poe.com/gemini-omni-1.2-flash"
+      },
+      "reasoning": null,
+      "parameters": [
+        {
+          "name": "task",
+          "schema": {
+            "enum": [
+              "auto",
+              "reference_to_video",
+              "image_to_video",
+              "extend"
+            ]
+          },
+          "default_value": "auto",
+          "description": "How your attachments are used. Auto decides from what you attach. First and last frame needs two images; with one it animates from that frame."
+        },
+        {
+          "name": "resolution",
+          "schema": {
+            "enum": [
+              "360p",
+              "720p",
+              "1080p",
+              "4k"
+            ]
+          },
+          "default_value": "720p",
+          "description": "Higher resolutions cost more. Ignored when extending or editing a video."
+        },
+        {
+          "name": "aspect_ratio",
+          "schema": {
+            "enum": [
+              "16:9",
+              "9:16"
+            ]
+          },
+          "default_value": "16:9",
+          "description": "Ignored when extending or editing a video, which keeps the shape of the video you attach."
+        }
+      ]
+    }
+  ],
+  "full1_2Descriptor": {
+    "id": "gemini-omni-1.2-flash",
+    "object": "model",
+    "created": 1793910443396,
+    "description": "Google's Gemini Omni 1.2 Flash generates and edits videos up to 15 seconds from text, images, or video, with improved reference following, character consistency, and natural dialogue.",
+    "owned_by": "Google",
+    "root": "gemini-omni-1.2-flash",
+    "architecture": {
+      "input_modalities": [
+        "text",
+        "image",
+        "video"
+      ],
+      "output_modalities": [
+        "video"
+      ],
+      "modality": "text,image,video->video"
+    },
+    "supported_features": [],
+    "supported_endpoints": [],
+    "pricing": {
+      "prompt": "0.0000015152",
+      "completion": "0.0000090909",
+      "image": null,
+      "request": null,
+      "input_cache_read": null,
+      "input_cache_write": null
+    },
+    "context_window": {
+      "context_length": 131072,
+      "max_output_tokens": null
+    },
+    "context_length": 131072,
+    "metadata": {
+      "display_name": "Gemini-Omni-1.2-Flash",
+      "image": {
+        "url": "https://qph.cf2.poecdn.net/main-thumb-pb-7184698-200-sinfbqhojvznetgyuojjgyfzqwsyiche.jpeg",
+        "alt": "Gemini-Omni-1.2-Flash model icon",
+        "width": 200,
+        "height": 200
+      },
+      "url": "https://poe.com/gemini-omni-1.2-flash"
+    },
+    "reasoning": null,
+    "parameters": [
+      {
+        "name": "task",
+        "schema": {
+          "enum": [
+            "auto",
+            "reference_to_video",
+            "image_to_video",
+            "extend"
+          ]
+        },
+        "default_value": "auto",
+        "description": "How your attachments are used. Auto decides from what you attach. First and last frame needs two images; with one it animates from that frame."
+      },
+      {
+        "name": "resolution",
+        "schema": {
+          "enum": [
+            "360p",
+            "720p",
+            "1080p",
+            "4k"
+          ]
+        },
+        "default_value": "720p",
+        "description": "Higher resolutions cost more. Ignored when extending or editing a video."
+      },
+      {
+        "name": "aspect_ratio",
+        "schema": {
+          "enum": [
+            "16:9",
+            "9:16"
+          ]
+        },
+        "default_value": "16:9",
+        "description": "Ignored when extending or editing a video, which keeps the shape of the video you attach."
+      }
+    ]
+  }
+}

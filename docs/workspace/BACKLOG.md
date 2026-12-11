@@ -1,10 +1,13 @@
 # Backlog del proyecto
 
-Actualizado: 7 de noviembre de 2026. Estados: [WORKFLOW.md](WORKFLOW.md).
+Actualizado: 11 de diciembre de 2026. Estados: [WORKFLOW.md](WORKFLOW.md).
 Este tablero no ejecuta tareas ni activa automatizaciones.
 
 | ID | Prioridad | Estado | Trabajo | Responsable propuesto | Criterio de aceptación |
 | --- | --- | --- | --- | --- | --- |
+| POE-CAUSE-001 | P0 | done | Investigar HTTP 500 de Poe sin nuevas generaciones | Director + backend + arquitectura + QA | [Auditoría y evidencia](POE_REQUEST_AUDIT_2026-12-11.md): defecto local `1.1`->`1.2` y preflight fail-closed corregidos, 113 pruebas offline y QA conforme; causa remota HTTP 500 sin confirmar y candado `POE-LIVE-001` intacto |
+| SWARM-FAIL-001 | P0 | done | Corregir falso éxito de vídeo y manejo de errores Poe | Director + backend + arquitectura + QA | [Incidente y evidencia](INCIDENT_SWARM_POE_2026-12-11.md): 59 pruebas aisladas y revisión independiente aprobadas; sin generación real ni despliegue |
+| POE-LIVE-001 | P1 | done | Validar una generación real tras HTTP 500 de Poe | Director + backend + arquitectura + QA | [Intento real](POE_LIVE_RESULT_2026-12-11.md): con `1.2-flash`, HTTP 200 (57,8s, 18.752 pts), clip + montaje Remotion 1080x1920 240 frames verificados; sin publicación ni despliegue |
 | PLAN-BIZ-001 | P1 | done | Planificar contexto de negocio desde web, capturas y preview lateral | Director + arquitectura + frontend + QA/seguridad | [Plan](PLAN_BUSINESS_CONTEXT.md) con contratos, fases y criterios; conformidad documental QA/seguridad y corrección de redacción incorporada; implementación sin iniciar |
 | BIZ-IMPORT-001 | P1 | done | Implementar extracción de contexto desde web y capturas móvil/escritorio | Backend + frontend + QA/seguridad | Borrador con fuentes, capturas responsive Playwright, anti-SSRF, fusión no destructiva con baseRevision y 15 tests pasando |
 | ASSET-PREVIEW-001 | P1 | done | Abrir imágenes desde la lista lateral de contexto | Frontend + QA | Visor accesible con teclado/Escape, preservación de borrado independiente y compatibilidad con capturas |

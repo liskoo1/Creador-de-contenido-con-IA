@@ -1,5 +1,56 @@
 # Decisiones del espacio de trabajo
 
+## D-030 — Validación real satisfactoria de Poe (`gemini-omni-1.2-flash`) + Remotion (11 de diciembre de 2026)
+
+Con autorización explícita de Luis tras cerrar `POE-CAUSE-001`, se ejecutó una única generación controlada (`0295dc81-200b-4138-9ed4-a6e49a04fce2`) conservando el registro de `2c3ab509-a366-4fc6-9bee-c72d9139c461`.
+- Poe (`gemini-omni-1.2-flash`) respondió **HTTP 200** en `57,8 s` (`req_poe_9389f784fc955ba17e8f48ad3c7fb4ba`), consumiendo `18.752` puntos (`798.374 -> 779.622`), generando un MP4 H.264/AAC de `8 s` (`1280x720`, `24 fps`, `192` frames).
+- Remotion renderizó `swarm_reel_1796978928783.mp4` / `final.mp4` (`8,37 MB`, `1080x1920`, `30 fps`, `8 s`, `240` frames verificados por `ffprobe -count_frames`).
+- El último paso del harness (`ffmpeg -f null -`) falló con código `3165764104` porque el `ffmpeg.exe` mínimo de Remotion carece del muxer `wrapped_avframe`; se actualizó `backend/scripts/poe-live-smoke.js` a `ffprobe -count_frames` tras comprobar la decodificación real. Evidencia en [POE_LIVE_RESULT_2026-12-11.md](POE_LIVE_RESULT_2026-12-11.md).
+
+
+## D-029 — Auditoría de petición Poe y preflight fail-closed del modelo de vídeo (11 de diciembre de 2026)
+
+1. Hallazgo y alcance:
+   - Al auditar `POE-LIVE-001` sin nuevas generaciones ni consumo, el GET público `https://api.poe.com/v1/models` (287 modelos, `2026-12-11T08:23:27Z`) confirmó `0` coincidencias para `gemini-omni-1.1-flash` y presencia de `gemini-omni-1.2-flash`.
+   - La reconstrucción offline del envío demostró que el endpoint (`/v1/chat/completions`), cabeceras y cuerpo (`model`, `messages`, `stream: false`, sin `extra_body`) cumplían el esquema estándar. La selección local de `1.1` era un defecto local demostrado; en cambio, la causa exacta del HTTP 500 remoto en aquel ensayo permanece sin confirmar y no se afirma recuperación del servicio remoto.
+2. Correcciones aplicadas:
+   - `backend/services/poeService.js` y `backend/.env-example`: modelo de vídeo por defecto actualizado a `gemini-omni-1.2-flash`, configurable vía `POE_VIDEO_MODEL` u opción de constructor sin fallback silencioso si falta o está vacío; normalización de `apiBase` (`/v1`); preflight obligatorio en `_preflightVideoModel()` que exige catálogo válido, coincidencia única case-insensitive y modalidad de salida `video` antes de consultar saldo o enviar POST; distinción explícita entre intención (`requestedMedia`) y resultado (`appliedMedia: null`).
+   - `backend/tests/poe_contract.test.js` y `backend/tests/poe_pilot.test.js`: cobertura contractual 100 % offline con fixtures del catálogo (`gemini-omni-1.2-flash` y `nano-banana-2.1`), incluyendo colisión duplicada case-insensitive y contrato `POE_INSUFFICIENT_BALANCE`.
+3. Validación y límites:
+   - **113/113** pruebas offline aprobadas y `git diff --check` limpio ejecutados por el director; revisión independiente de QA conforme sin hallazgos abiertos tras inspección estática completa (subagente QA sin shell). Candado y diagnóstico de `POE-LIVE-001` preservados intactos en `backend/output/live-smoke/`. Evidencia en [POE_REQUEST_AUDIT_2026-12-11.md](POE_REQUEST_AUDIT_2026-12-11.md).
+
+
+## D-028 — Ensayo real único de Poe y resultado HTTP 500 (11 de diciembre de 2026)
+
+Luis autoriza una sola generación corta y montaje local, sin publicación/despliegue.
+Se prepara harness explícito con candado persistente previo a la POST, editorial
+fija y código real de generación/workflow; QA lo revisa antes y después.
+
+La única POST devuelve HTTP 500 en 136 ms; Swarm rechaza con
+VIDEO_SCENES_INCOMPLETE, sin falso éxito. No hay clip y no se ejecuta Remotion.
+Se conserva el diagnóstico original y copia exacta en documentación. Se mantiene
+POE-LIVE-001 en review porque el flujo audiovisual completo sigue sin validación
+real satisfactoria. No se repite el gasto ni se afirma causa remota o ausencia de cargo.
+
+Evidencia y distinción entre fixtures y ejecución real:
+[POE_LIVE_RESULT_2026-12-11.md](POE_LIVE_RESULT_2026-12-11.md).
+
+## D-027 — Fallo honesto de Swarm y POST de generación incierto (11 de diciembre de 2026)
+
+El incidente aportado por Luis muestra tres clips Poe fallidos y misión completada.
+Se confirma y corrige el swallowing de errores/omisión de escenas en pipeline,
+montaje y API. Un vídeo debe conservar todas sus escenas y producir salida final;
+un error parcial no se transforma en un Reel más corto ni en post completado.
+
+Poe conserva HTTP/requestId/etapa y resultado incierto sin reflejar cuerpos remotos.
+La generación no se repite automáticamente tras respuesta ambigua, ni se reenvía
+sin referencia ni se cambia proveedor como fallback. No se atribuye el HTTP 500
+a una causa remota no demostrada ni se afirma ausencia de cargos.
+
+La corrección se aprueba con 59 pruebas aisladas, sintaxis y revisión independiente.
+No se ejecuta proveedor/renderer real ni se despliega. Alcance y validaciones
+pendientes: [informe del incidente](INCIDENT_SWARM_POE_2026-12-11.md).
+
 ## D-026 — Corrección de videos_api en Poe API y resiliencia dinámica de URLs en Swarm Archive (20 de noviembre de 2026)
 
 1. Corrección de Poe API Vídeo (HTTP 400 - videos_api):
