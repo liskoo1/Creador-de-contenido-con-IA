@@ -534,4 +534,91 @@ describe('Server API: /api/experiments/audit y métricas modernas', () => {
     const ignored = await instagramSkillsService.forAgent('content-writer', 'single', 'auto');
     assert.ok(!ignored.includes('REFERENCIA auto'), 'No debe inyectar centinela auto');
   });
+
+  test('Reel de imágenes (format=video, mediaType=image) anima imágenes en Remotion sin llamar a la IA de vídeo', async () => {
+    const orchestrator = require('../core/AgentOrchestrator');
+    const videoService = require('../services/videoService');
+    const bgmService = require('../services/bgmService');
+
+    const origAgents = {
+      strategist: orchestrator.agents.strategist.execute,
+      writer: orchestrator.agents.writer.execute,
+      reviewer: orchestrator.agents.reviewer.execute,
+      photoOptimizer: orchestrator.agents.photoOptimizer.execute,
+      remotionAgent: orchestrator.agents.remotionAgent.execute,
+      designer: orchestrator.agents.designer.execute,
+      editor: orchestrator.agents.editor.execute
+    };
+    const origRender = videoService.renderSwarmReel;
+    const origPickMood = bgmService.pickMoodFromScenes;
+    const origEnsureTrack = bgmService.ensureTrack;
+    const origCleanup = orchestrator._cleanupFiles;
+
+    let videoAiCalls = 0;
+    let designerCalls = 0;
+    let renderedScenes = null;
+
+    try {
+      orchestrator.agents.strategist.execute = async () => ({ angle: 'Plagas', hook: 'Prevén hongos', cta: 'Guarda' });
+      orchestrator.agents.writer.execute = async () => ({ instagram: { copy: 'Copy IG', hashtags: '#Almeria' } });
+      orchestrator.agents.reviewer.execute = async () => ({ approved: true, score: 9 });
+      orchestrator.agents.photoOptimizer.execute = async () => ({ text: 'Greenhouse tomato rows' });
+      orchestrator.agents.remotionAgent.execute = async () => ({
+        characterProfile: 'Agronomist in greenhouse',
+        mood: 'calm',
+        visualDirective: { colorPalette: 'green' },
+        scenes: [
+          { promptVisual: 'Greenhouse scene 1', spokenDialog: 'Mira cómo prevenir Botrytis', title: 'BOTRYTIS', subtitle: 'Paso 1' },
+          { promptVisual: 'Greenhouse scene 2', spokenDialog: null, title: 'CLIMA', subtitle: 'Paso 2' }
+        ]
+      });
+      orchestrator.agents.designer.execute = async () => {
+        designerCalls++;
+        return { url: `/output/img_${designerCalls}.png` };
+      };
+      orchestrator.agents.editor.execute = async () => {
+        videoAiCalls++;
+        throw new Error('NO debe llamarse a la IA de vídeo cuando mediaType=image');
+      };
+      bgmService.pickMoodFromScenes = () => 'calm';
+      bgmService.ensureTrack = async () => ({ absolutePath: null });
+      orchestrator._cleanupFiles = () => {};
+      videoService.renderSwarmReel = async (scenes) => {
+        renderedScenes = scenes;
+        return { url: '/output/swarm_img_reel.mp4', thumbnail: '/output/thumb.jpg' };
+      };
+
+      const res = await orchestrator.runFullWorkflow(
+        'Reel de imágenes sobre trips y Botrytis',
+        '',
+        'video',
+        'image',
+        '9:16',
+        [],
+        'reference',
+        'remotion',
+        'poe',
+        null,
+        'poe'
+      );
+
+      assert.equal(videoAiCalls, 0, 'Cero llamadas a la IA de vídeo');
+      assert.equal(designerCalls, 2, 'Debe generar 2 imágenes estáticas con el diseñador');
+      assert.equal(res.video.url, '/output/swarm_img_reel.mp4');
+      assert.equal(renderedScenes.length, 2);
+      assert.ok(renderedScenes.every(s => s.url.endsWith('.png') && s.hasNativeAudio === false && s.role === 'broll'));
+    } finally {
+      orchestrator.agents.strategist.execute = origAgents.strategist;
+      orchestrator.agents.writer.execute = origAgents.writer;
+      orchestrator.agents.reviewer.execute = origAgents.reviewer;
+      orchestrator.agents.photoOptimizer.execute = origAgents.photoOptimizer;
+      orchestrator.agents.remotionAgent.execute = origAgents.remotionAgent;
+      orchestrator.agents.designer.execute = origAgents.designer;
+      orchestrator.agents.editor.execute = origAgents.editor;
+      videoService.renderSwarmReel = origRender;
+      bgmService.pickMoodFromScenes = origPickMood;
+      bgmService.ensureTrack = origEnsureTrack;
+      orchestrator._cleanupFiles = origCleanup;
+    }
+  });
 });

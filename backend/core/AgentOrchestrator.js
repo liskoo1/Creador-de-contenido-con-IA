@@ -501,7 +501,8 @@ Devuelve JSON:
 
         // Character lock: 1 imagen ancla si hay personaje
         let characterLockPath = null;
-        const needsPerson = plannedScenes.some(s => s.spokenDialog) || !!characterProfile;
+        const isVideoMedia = (mediaType === 'video');
+        const needsPerson = isVideoMedia && (plannedScenes.some(s => s.spokenDialog) || !!characterProfile);
         if (needsPerson && characterProfile) {
           emitProgress('planning', 'Generando character lock...');
           characterLockPath = await this._generateCharacterLock(characterProfile, aspectRatio, imageModel);
@@ -516,6 +517,7 @@ Devuelve JSON:
         console.log(`[Remotion] 🔬 Enrichment de ${totalScenes} prompts Veo...`);
         emitProgress('generating', `Optimizando prompts de vídeo...`, 0, totalScenes);
         const veoPrompts = new Array(totalScenes).fill(null);
+        if (isVideoMedia) {
 
         const talkingForEnrich = [];
         const brollForEnrich = [];
@@ -541,6 +543,7 @@ Devuelve JSON:
           veoPrompts[i] = prompt;
           console.log(`[Remotion] Prompt escena ${i + 1}: enriched=${enriched} words=${wordCount} role=broll`);
         }));
+        }
 
         // Generación: escenas con persona SECUENCIALES; B-roll en paralelo
         const resultsByIndex = new Array(totalScenes).fill(null);
@@ -551,7 +554,7 @@ Devuelve JSON:
         const talkingIndexes = [];
         const brollIndexes = [];
         plannedScenes.forEach((sp, i) => {
-          if (sp.spokenDialog) talkingIndexes.push(i);
+          if (isVideoMedia && sp.spokenDialog) talkingIndexes.push(i);
           else brollIndexes.push(i);
         });
 
@@ -644,16 +647,16 @@ Devuelve JSON:
           const backgroundUrl = data.url;
           projectState.visuals.push(backgroundUrl);
           const sp = plannedScenes[i];
-          const hasDialog = !!sp.spokenDialog;
+          const hasDialog = isVideoMedia && !!sp.spokenDialog;
           scenes.push({
             url: backgroundUrl.startsWith('http') ? backgroundUrl : `http://localhost:3001${backgroundUrl.startsWith('/') ? '' : '/'}${backgroundUrl}`,
             title: hasDialog ? this._shortTitle(sp.title, 6) : sp.title,
             subtitle: hasDialog ? this._shortTitle(sp.subtitle, 8) : sp.subtitle,
             animationStyle: hasDialog ? 'minimal-bar' : (sp.animationStyle || null),
             mood: sp.mood || null,
-            spokenDialog: sp.spokenDialog || null,
+            spokenDialog: hasDialog ? sp.spokenDialog : null,
             voiceOver: sp.voiceOver || null,
-            hasNativeAudio: data.hasAudio === true || hasDialog,
+            hasNativeAudio: isVideoMedia && (data.hasAudio === true || hasDialog),
             role: hasDialog ? 'talking' : 'broll'
           });
         }
