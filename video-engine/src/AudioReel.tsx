@@ -131,48 +131,47 @@ const SubtitleOverlay: React.FC<{
       style={{
         justifyContent: 'flex-end',
         alignItems: 'center',
-        padding: '0 40px 120px 40px',
+        padding: '180px 130px 315px 56px',
       }}
     >
       <div
         style={{
-          background: 'rgba(0, 0, 0, 0.7)',
-          borderRadius: '16px',
-          padding: '18px 30px',
-          maxWidth: '90%',
-          backdropFilter: 'blur(12px)',
-          border: '1px solid rgba(255,255,255,0.08)',
+          background: 'rgba(10, 22, 15, 0.84)',
+          borderRadius: '18px',
+          padding: '18px 28px',
+          maxWidth: '100%',
+          border: '2px solid rgba(34, 197, 94, 0.45)',
+          boxShadow: '0 14px 36px rgba(0,0,0,0.55)',
           transform: `scale(${scaleIn})`,
           opacity: opIn,
         }}
       >
         <p
           style={{
-            color: '#fff',
-            fontSize: '50px',
+            color: '#FAF8F4',
+            fontSize: '48px',
             fontWeight: 800,
             fontFamily: FONT_BODY,
             textAlign: 'center',
-            lineHeight: 1.3,
+            lineHeight: 1.25,
             margin: 0,
-            whiteSpace: 'pre',
-            textShadow: '0 2px 12px rgba(0,0,0,0.8), 0 0 4px rgba(0,0,0,1)',
-            WebkitTextStroke: '1px rgba(0,0,0,0.3)',
+            whiteSpace: 'pre-wrap',
+            textShadow: '0 3px 12px rgba(0,0,0,0.9), 0 0 4px rgba(0,0,0,1)',
+            WebkitTextStroke: '1px rgba(0,0,0,0.35)',
           }}
         >
-          {currentPage.tokens.map((token) => {
+          {currentPage.tokens.map((token, idx) => {
             const isActive =
               token.fromMs <= currentTimeMs && token.toMs > currentTimeMs;
 
             return (
               <span
-                key={token.fromMs}
+                key={`${token.fromMs}_${idx}`}
                 style={{
-                  color: isActive ? '#00f0ff' : '#ffffff',
-                  textShadow: isActive 
-                    ? '0 0 20px rgba(0,240,255,0.5), 0 2px 8px rgba(0,0,0,0.6)' 
-                    : '0 2px 8px rgba(0,0,0,0.6)',
-                  transition: 'color 0.1s, text-shadow 0.1s',
+                  color: isActive ? '#FACC15' : '#FAF8F4',
+                  textShadow: isActive
+                    ? '0 0 20px rgba(250,204,21,0.55), 0 3px 8px rgba(0,0,0,0.9)'
+                    : '0 3px 8px rgba(0,0,0,0.9)',
                 }}
               >
                 {token.text}

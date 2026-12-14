@@ -93,6 +93,7 @@ app.use('/assets', cors(), express.static('data/assets'));
 app.use('/temp_refs', cors(), express.static('data/temp_refs'));
 app.use('/audio', cors(), express.static('data/audio'));
 app.use('/bgm', cors(), express.static(path.join(__dirname, 'data/bgm')));
+app.use('/sfx', cors(), express.static(path.join(__dirname, 'data/sfx')));
 // Servir imágenes de noticias desde el directorio local de FullAgro
 if (process.env.NOTICE_IMAGES_DIR) {
   app.use('/notice_images', cors(), express.static(process.env.NOTICE_IMAGES_DIR));

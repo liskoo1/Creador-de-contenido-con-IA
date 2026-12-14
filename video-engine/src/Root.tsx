@@ -1,21 +1,22 @@
 import React from 'react';
 import { Composition, CalculateMetadataFunction } from 'remotion';
-import { SwarmReel, type SwarmReelProps } from './SwarmReel';
+import {
+  SwarmReel,
+  calculateTotalSwarmFrames,
+  DEFAULT_IMAGE_SCENE_FRAMES,
+  type SwarmReelProps,
+} from './SwarmReel';
 import { AudioReel } from './AudioReel';
 import type { AudioReelProps } from './AudioReel';
 
-const SCENE_FRAMES = 240;
-const TRANSITION_FRAMES = 18;
-
 /**
- * Duración total = escenas * SCENE_FRAMES - transiciones * TRANSITION_FRAMES
- * Las transiciones de @remotion/transitions solapan las escenas adyacentes.
+ * SwarmReel: duración dinámica según los frames reales de cada escena
+ * (ej. ~3.5s en imágenes, duración exacta de locución Edge-TTS o 6-8s en clips de vídeo),
+ * restando el solapamiento de transiciones.
  */
 const calculateMetadata: CalculateMetadataFunction<SwarmReelProps> = ({ props }) => {
-  const count = props.scenes && props.scenes.length > 0 ? props.scenes.length : 1;
-  const transitions = Math.max(0, count - 1);
   return {
-    durationInFrames: count * SCENE_FRAMES - transitions * TRANSITION_FRAMES,
+    durationInFrames: calculateTotalSwarmFrames(props.scenes || []),
   };
 };
 
@@ -31,7 +32,7 @@ const calculateAudioReelMetadata: CalculateMetadataFunction<AudioReelProps> = ({
   const totalSceneFrames = props.scenes.reduce((sum, s) => sum + s.durationFrames, 0);
   const transitions = Math.max(0, props.scenes.length - 1);
   return {
-    durationInFrames: totalSceneFrames - transitions * AUDIO_REEL_TRANSITION_FRAMES,
+    durationInFrames: Math.max(30, totalSceneFrames - transitions * AUDIO_REEL_TRANSITION_FRAMES),
   };
 };
 
@@ -41,7 +42,7 @@ export const RemotionRoot: React.FC = () => {
       <Composition
         id="SwarmReel"
         component={SwarmReel}
-        durationInFrames={SCENE_FRAMES}
+        durationInFrames={DEFAULT_IMAGE_SCENE_FRAMES}
         fps={30}
         width={1080}
         height={1920}
@@ -49,7 +50,8 @@ export const RemotionRoot: React.FC = () => {
         defaultProps={{
           scenes: [],
           bgmUrl: null,
-          bgmVolume: 0.25,
+          bgmVolume: 0.24,
+          sfxUrls: null,
         }}
       />
       <Composition

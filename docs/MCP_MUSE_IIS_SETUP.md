@@ -30,8 +30,8 @@ MCP_BEARER_TOKEN=<token-aleatorio-64-caracteres-hex>
 
 ## 3. Sitio dedicado en IIS (sin tocar `helpmeagro.online`)
 1. **Instalar ARR (Application Request Routing 3.0)** si aún no está instalado (ya tienes URL Rewrite):
-   - En IIS Manager → selecciona el nodo del servidor → **Application Request Routing Cache** → **Server Proxy Settings** → marcar **Enable proxy** → Aplicar.
-   - *(Opcional en URL Rewrite → View Server Variables)*: añadir `HTTP_X_FORWARDED_PROTO` y `HTTP_X_FORWARDED_HOST` a la lista permitida.
+   - En IIS Manager → selecciona el nodo del servidor → **Application Request Routing Cache** → **Server Proxy Settings** → marcar **Enable proxy** y **desmarcar** *Reverse rewrite host in response headers* (`reverseRewriteHostInResponseHeaders="false"`, imprescindible para que el redirect OAuth `302` hacia Meta Muse no se reescriba) → Aplicar.
+   - *(En URL Rewrite → View Server Variables)*: añadir `HTTP_X_FORWARDED_PROTO` y `HTTP_X_FORWARDED_HOST` a la lista permitida.
 2. **Crear carpeta vacía** para el sitio nuevo: `C:\inetpub\mcp-helpmeagro`.
 3. **Copiar** `config/iis/mcp.helpmeagro.online/web.config` dentro de `C:\inetpub\mcp-helpmeagro\web.config`.
 4. **Crear Sitio Web nuevo en IIS**:

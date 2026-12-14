@@ -20,14 +20,24 @@ Un agente posterior (`video-prompt-optimizer`) expandirá cada `promptVisual` a 
 2. **DESARROLLO** — cada escena aporta info nueva + ángulo distinto  
 3. **CIERRE** — CTA / marca / remate con diálogo breve  
 
-## Audio nativo (Omni Flash)
+## Audio nativo (Omni Flash) y Locución (Reels de imágenes)
 
-- `spokenDialog`: español castellano, máx **14 palabras**, o `null`
-- Producto/marca: ≥ **1–2** escenas con diálogo
-- Noticias: titles + ambiente OK; diálogo opcional
-- `voiceOver`: normalmente `null` (fase actual)
-- Un solo hablante por escena
-- Cada escena: **un solo plano continuo** (Omni tiende a multi-shot si no lo prohíbes)
+- **En Reels de vídeo (`mediaType: "video"`)**:
+  - `spokenDialog`: español castellano, máx **14 palabras**, o `null`
+  - `voiceOver`: `null`
+  - Un solo hablante por escena, un solo plano continuo por clip (~8s)
+- **En Reels de imágenes (`mediaType: "image"`)**:
+  - `spokenDialog`: `null`
+  - `voiceOver`: **obligatorio en cada escena** (8–16 palabras en español castellano directo de campo; se narra automáticamente con Edge-TTS + subtítulos dinámicos palabra-a-palabra, ritmo 3–4,5s por escena)
+  - 4–6 escenas ágiles (16–22s total)
+
+## Estilos de animación HelpMeAgro (NO usar glitch ni neón)
+
+- `editorial-hook` (Escena 1 — gancho inmediato en frame 0 + `brandTag`)
+- `data-stat` (tarjetas de datos/precios estilo Vox con `statBadge: { value, label, trend, compare }`)
+- `kinetic-editorial` (entrada spring de palabras clave en dorado)
+- `lower-third-pro` (presentador hablando a cámara)
+- `cta-card` (cierre final con `ctaBadge` único de compartir/guardar)
 
 ## Por escena — `promptVisual` (INTENCIÓN, 1–3 frases EN)
 

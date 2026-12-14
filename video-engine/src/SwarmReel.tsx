@@ -2,6 +2,7 @@ import {
   AbsoluteFill,
   Img,
   interpolate,
+  spring,
   Easing,
   useCurrentFrame,
   useVideoConfig,
@@ -16,35 +17,66 @@ import {
 import { fade } from '@remotion/transitions/fade';
 import { slide } from '@remotion/transitions/slide';
 import { wipe } from '@remotion/transitions/wipe';
-import { flip } from '@remotion/transitions/flip';
 import { loadFont as loadInter } from '@remotion/google-fonts/Inter';
-import { loadFont as loadPlayfair } from '@remotion/google-fonts/PlayfairDisplay';
-import React from 'react';
+import { loadFont as loadMontserrat } from '@remotion/google-fonts/Montserrat';
+import type { Caption } from '@remotion/captions';
+import { createTikTokStyleCaptions } from '@remotion/captions';
+import React, { useMemo } from 'react';
 
-// ─── Google Fonts (solo pesos/subsets usados → evita 100+ requests y timeouts) ─
+// ─── Google Fonts (pesos exactos usados → rápido y sin timeouts) ────────────
 const { fontFamily: interFamily } = loadInter('normal', {
-  weights: ['400', '600', '700'],
+  weights: ['400', '600', '700', '800'],
   subsets: ['latin', 'latin-ext'],
   ignoreTooManyRequestsWarning: true,
 });
-const { fontFamily: playfairFamily } = loadPlayfair('normal', {
-  weights: ['700'],
+const { fontFamily: montserratFamily } = loadMontserrat('normal', {
+  weights: ['700', '800', '900'],
   subsets: ['latin', 'latin-ext'],
   ignoreTooManyRequestsWarning: true,
 });
 
-const FONT_TITLE = playfairFamily;
+const FONT_DISPLAY = montserratFamily;
 const FONT_BODY = interFamily;
-const FONT_MONO = '"JetBrains Mono", "Courier New", monospace';
 
-// ─── Constantes ─────────────────────────────────────────────────────────────
-const SCENE_FRAMES = 240;      // 8 s a 30 fps (alineado con clips Veo)
-const TRANSITION_FRAMES = 18;  // 0.6 s de transición
-const FADEOUT_START = SCENE_FRAMES - 30; // Fade-out cerca del final
+// ─── Paleta Editorial HelpMeAgro ────────────────────────────────────────────
+const BRAND = {
+  emeraldDark: '#0C2D1C',
+  emerald: '#1B5E3A',
+  greenBright: '#22C55E',
+  gold: '#FACC15',
+  goldMuted: '#D4A843',
+  cream: '#FAF8F4',
+  alertRed: '#EF4444',
+  scrimDark: 'rgba(8, 18, 12, 0.84)',
+};
 
-// ─── Estilos de fondo ───────────────────────────────────────────────────────
-type StyleId = 'cinematic' | 'glitch' | 'slide-up' | 'zoom-reveal' | 'split' | 'typewriter' | 'neon-glow' | 'minimal-bar';
-type SceneRole = 'talking' | 'broll';
+// ─── Constantes de ritmo ────────────────────────────────────────────────────
+export const DEFAULT_VIDEO_SCENE_FRAMES = 240; // 8s para clips de vídeo Veo/Omni
+export const DEFAULT_IMAGE_SCENE_FRAMES = 105; // 3.5s dinámicos para escenas de imagen
+export const TRANSITION_FRAMES = 12;           // 0.4s ágil estilo Reels
+
+// ─── Tipos ──────────────────────────────────────────────────────────────────
+export type StyleId =
+  | 'editorial-hook'
+  | 'data-stat'
+  | 'kinetic-editorial'
+  | 'lower-third-pro'
+  | 'cta-card';
+
+export type SceneRole = 'talking' | 'broll';
+
+export type StatBadge = {
+  value: string;
+  label?: string | null;
+  trend?: 'up' | 'down' | 'neutral' | null;
+  compare?: string | null;
+};
+
+export type SfxUrls = {
+  whoosh?: string | null;
+  pop?: string | null;
+  chime?: string | null;
+};
 
 export type SwarmScene = {
   url: string;
@@ -55,50 +87,129 @@ export type SwarmScene = {
   spokenDialog?: string | null;
   hasNativeAudio?: boolean;
   role?: SceneRole | null;
+  durationFrames?: number | null;
+  voiceOverUrl?: string | null;
+  captions?: Caption[] | null;
+  statBadge?: StatBadge | null;
+  ctaBadge?: string | null;
+  brandTag?: string | null;
 };
 
 export type SwarmReelProps = {
   scenes: SwarmScene[];
   bgmUrl?: string | null;
   bgmVolume?: number;
+  sfxUrls?: SfxUrls | null;
 };
 
-const ANIMATION_STYLES: StyleId[] = [
-  'cinematic',
-  'slide-up',
-  'zoom-reveal',
-  'split',
-  'glitch',
-  'typewriter',
-  'neon-glow',
-  'minimal-bar',
-];
-
-// ─── Fade-out helper ────────────────────────────────────────────────────────
-function useFadeOut(frame: number): number {
-  return interpolate(frame, [FADEOUT_START, SCENE_FRAMES], [1, 0], {
-    extrapolateLeft: 'clamp', extrapolateRight: 'clamp',
-    easing: Easing.bezier(0.4, 0, 1, 1),
-  });
+// ─── Helpers compartidos con Root.tsx ───────────────────────────────────────
+export function isVideoAsset(url: string): boolean {
+  const lower = (url || '').toLowerCase();
+  return lower.endsWith('.mp4') || lower.includes('.mp4') || lower.endsWith('.mov') || lower.endsWith('.webm');
 }
 
-// ─── Background ─────────────────────────────────────────────────────────────
-const SceneBackground: React.FC<{ url: string; styleId: StyleId; clipVolume: number }> = ({
-  url, styleId, clipVolume,
-}) => {
+export function resolveSceneFrames(scene: SwarmScene): number {
+  if (typeof scene.durationFrames === 'number' && Number.isFinite(scene.durationFrames) && scene.durationFrames >= 45) {
+    return Math.round(scene.durationFrames);
+  }
+  return isVideoAsset(scene.url) ? DEFAULT_VIDEO_SCENE_FRAMES : DEFAULT_IMAGE_SCENE_FRAMES;
+}
+
+export function calculateTotalSwarmFrames(scenes: SwarmScene[]): number {
+  if (!scenes || scenes.length === 0) return DEFAULT_IMAGE_SCENE_FRAMES;
+  const total = scenes.reduce((sum, s) => sum + resolveSceneFrames(s), 0);
+  const transitions = Math.max(0, scenes.length - 1);
+  return Math.max(30, total - transitions * TRANSITION_FRAMES);
+}
+
+/**
+ * Mapea estilos nuevos y heredados al Design System HelpMeAgro
+ * (elimina estilos neón/glitch/cian genéricos preservando compatibilidad 100%).
+ */
+function resolveStyleId(
+  requested: string | null | undefined,
+  opts: { isTalking: boolean; isHook: boolean; isFinal: boolean; hasStat: boolean; hasCta: boolean; sceneIndex: number }
+): StyleId {
+  if (opts.isTalking) return 'lower-third-pro';
+  if (opts.hasStat) return 'data-stat';
+  if (opts.isFinal && opts.hasCta) return 'cta-card';
+
+  const norm = (requested || '').toLowerCase().replace(/_/g, '-').trim();
+  if (norm === 'editorial-hook' || norm === 'zoom-reveal') return 'editorial-hook';
+  if (norm === 'data-stat' || norm === 'price-board' || norm === 'split') return 'data-stat';
+  if (norm === 'kinetic-editorial' || norm === 'slide-up' || norm === 'cinematic' || norm === 'glitch' || norm === 'neon-glow' || norm === 'typewriter') {
+    return opts.isHook ? 'editorial-hook' : 'kinetic-editorial';
+  }
+  if (norm === 'lower-third-pro' || norm === 'minimal-bar') return 'lower-third-pro';
+  if (norm === 'cta-card') return 'cta-card';
+
+  if (opts.isHook) return 'editorial-hook';
+  if (opts.isFinal) return 'cta-card';
+  return opts.sceneIndex % 2 === 1 ? 'kinetic-editorial' : 'lower-third-pro';
+}
+
+/**
+ * Extrae automáticamente una estadística visual (ej: "1,31 €/kg", "+45%", "3 ERRORES")
+ * si el planificador no envió statBadge explícito pero el título contiene cifras clave.
+ */
+function inferStatBadge(scene: SwarmScene): StatBadge | null {
+  if (scene.statBadge && scene.statBadge.value) return scene.statBadge;
+  const combined = `${scene.title || ''} ${scene.subtitle || ''}`;
+  const priceMatch = combined.match(/([+-]?\d+[.,]\d+\s*€(?:\/kg)?)/i);
+  if (priceMatch) {
+    const isDown = /baja|alerta|caída|cae|menos|-/i.test(combined);
+    const isUp = /sube|alza|máximo|más|\+/i.test(combined);
+    return {
+      value: priceMatch[1].trim(),
+      label: scene.subtitle || scene.title,
+      trend: isDown ? 'down' : (isUp ? 'up' : 'neutral'),
+      compare: null,
+    };
+  }
+  return null;
+}
+
+// ─── Zona segura estricta de Instagram Reels 9:16 ───────────────────────────
+const IG_SAFE_ZONE: React.CSSProperties = {
+  paddingTop: 170,
+  paddingBottom: 310,
+  paddingRight: 135,
+  paddingLeft: 56,
+  boxSizing: 'border-box',
+};
+
+// ─── Fondo con coreografía de cámara suave (Ken Burns variado) ──────────────
+const CAMERA_PRESETS = [
+  { s0: 1.04, s1: 1.16, x0: 0, x1: 22, y0: 0, y1: -10 },
+  { s0: 1.16, s1: 1.04, x0: -20, x1: 14, y0: 8, y1: -8 },
+  { s0: 1.05, s1: 1.18, x0: 16, x1: -18, y0: -6, y1: 10 },
+  { s0: 1.14, s1: 1.03, x0: -12, x1: 12, y0: -14, y1: 12 },
+  { s0: 1.02, s1: 1.15, x0: 0, x1: 0, y0: 14, y1: -14 },
+  { s0: 1.12, s1: 1.04, x0: 18, x1: -10, y0: 6, y1: -6 },
+];
+
+const SceneBackground: React.FC<{
+  url: string;
+  sceneIndex: number;
+  durationFrames: number;
+  clipVolume: number;
+}> = ({ url, sceneIndex, durationFrames, clipVolume }) => {
   const frame = useCurrentFrame();
-  const isVideo = url.toLowerCase().endsWith('.mp4') || url.toLowerCase().includes('.mp4');
+  const isVideo = isVideoAsset(url);
+  const preset = CAMERA_PRESETS[sceneIndex % CAMERA_PRESETS.length];
 
-  const scaleStart = styleId === 'zoom-reveal' ? 1.35 : 1.05;
-  const scaleEnd   = styleId === 'zoom-reveal' ? 1.0  : 1.22;
-  const scale = interpolate(frame, [0, SCENE_FRAMES], [scaleStart, scaleEnd], {
+  const scale = interpolate(frame, [0, durationFrames], [preset.s0, preset.s1], {
     extrapolateRight: 'clamp',
-    easing: Easing.bezier(0.45, 0, 0.55, 1),
+    easing: Easing.bezier(0.35, 0, 0.25, 1),
   });
-
-  const panX = (styleId === 'slide-up' || styleId === 'split')
-    ? interpolate(frame, [0, SCENE_FRAMES], [-30, 30], { extrapolateRight: 'clamp' })
-    : 0;
+  const panX = interpolate(frame, [0, durationFrames], [preset.x0, preset.x1], {
+    extrapolateRight: 'clamp',
+    easing: Easing.bezier(0.35, 0, 0.25, 1),
+  });
+  const panY = interpolate(frame, [0, durationFrames], [preset.y0, preset.y1], {
+    extrapolateRight: 'clamp',
+    easing: Easing.bezier(0.35, 0, 0.25, 1),
+  });
 
   return (
     <>
@@ -113,8 +224,11 @@ const SceneBackground: React.FC<{ url: string; styleId: StyleId; clipVolume: num
         <Img
           src={url}
           style={{
-            width: '100%', height: '100%', objectFit: 'cover',
-            transform: `scale(${scale}) translateX(${panX}px)`,
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            transform: `scale(${scale}) translate3d(${panX}px, ${panY}px, 0)`,
+            filter: 'contrast(1.04) saturate(1.07)',
           }}
         />
       )}
@@ -122,402 +236,864 @@ const SceneBackground: React.FC<{ url: string; styleId: StyleId; clipVolume: num
   );
 };
 
-// ─── Overlays de gradiente ──────────────────────────────────────────────────
-const Gradient: React.FC<{ styleId: StyleId; talkingHead?: boolean }> = ({ styleId, talkingHead }) => {
-  // Talking-head: gradiente suave solo abajo para no tapar boca/ojos
+// ─── Overlays de contraste editorial (legibilidad garantizada sobre blanco/invernadero) ─
+const EditorialScrim: React.FC<{ talkingHead: boolean; hasCaptions: boolean; styleId: StyleId }> = ({
+  talkingHead,
+  hasCaptions,
+  styleId,
+}) => {
   if (talkingHead) {
     return (
       <AbsoluteFill
         style={{
-          background: 'linear-gradient(to top, rgba(0,0,0,0.72) 0%, rgba(0,0,0,0.18) 22%, rgba(0,0,0,0) 42%)',
+          background:
+            'linear-gradient(to top, rgba(8,18,12,0.82) 0%, rgba(8,18,12,0.30) 28%, rgba(8,18,12,0) 50%, rgba(8,18,12,0.35) 100%)',
         }}
       />
     );
   }
-
-  const gradients: Record<StyleId, string> = {
-    'cinematic':    'linear-gradient(to top, rgba(0,0,0,0.88) 0%, rgba(0,0,0,0.10) 60%)',
-    'glitch':       'linear-gradient(160deg, rgba(10,0,30,0.82) 0%, rgba(0,0,0,0.30) 100%)',
-    'slide-up':     'linear-gradient(to top, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.20) 55%)',
-    'zoom-reveal':  'radial-gradient(ellipse at center, rgba(0,0,0,0.0) 0%, rgba(0,0,0,0.75) 100%)',
-    'split':        'linear-gradient(to right, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.10) 60%)',
-    'typewriter':   'linear-gradient(to bottom, rgba(0,0,0,0.80) 0%, rgba(0,0,0,0.20) 50%, rgba(0,0,0,0.80) 100%)',
-    'neon-glow':    'linear-gradient(to top, rgba(0,0,20,0.92) 0%, rgba(0,0,40,0.30) 60%)',
-    'minimal-bar':  'linear-gradient(to top, rgba(0,0,0,0.90) 0%, rgba(0,0,0,0.05) 40%)',
-  };
-  return <AbsoluteFill style={{ background: gradients[styleId] }} />;
+  const topStrength = hasCaptions || styleId === 'editorial-hook' || styleId === 'data-stat' ? 0.62 : 0.32;
+  return (
+    <AbsoluteFill
+      style={{
+        background: `linear-gradient(to bottom, rgba(8,18,12,${topStrength}) 0%, rgba(8,18,12,0.18) 38%, rgba(8,18,12,0.35) 68%, rgba(8,18,12,0.88) 100%)`,
+      }}
+    />
+  );
 };
 
-// ─── Progress Bar ───────────────────────────────────────────────────────────
-const ProgressBar: React.FC<{ sceneIndex: number; totalScenes: number }> = ({ sceneIndex, totalScenes }) => {
+// ─── Viñeta cinematográfica sutil + barra superior de progreso global ───────
+const GlobalProgressBar: React.FC<{ totalFrames: number }> = ({ totalFrames }) => {
   const frame = useCurrentFrame();
-  const progress = interpolate(frame, [0, SCENE_FRAMES], [0, 1], { extrapolateRight: 'clamp' });
-  const segmentWidth = 100 / totalScenes;
-  const completedWidth = sceneIndex * segmentWidth;
-  const currentWidth = progress * segmentWidth;
-
+  const pct = interpolate(frame, [0, Math.max(1, totalFrames)], [0, 100], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+  });
   return (
-    <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: '4px', background: 'rgba(255,255,255,0.15)' }}>
-      <div style={{
-        height: '100%',
-        width: `${completedWidth + currentWidth}%`,
-        background: 'linear-gradient(90deg, #00f0ff, #7b2fbe)',
-        transition: 'none',
-      }} />
+    <div
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        height: 6,
+        background: 'rgba(255,255,255,0.14)',
+        zIndex: 50,
+      }}
+    >
+      <div
+        style={{
+          height: '100%',
+          width: `${pct}%`,
+          background: `linear-gradient(90deg, ${BRAND.greenBright}, ${BRAND.gold})`,
+          boxShadow: '0 0 12px rgba(250,204,21,0.45)',
+        }}
+      />
     </div>
   );
 };
 
-// ─── Zona segura de Instagram Reels 9:16 ────────────────────────────────────
-// Evita solapamiento con la barra superior, los botones laterales derechos y la descripción inferior.
-const IG_SAFE_ZONE: React.CSSProperties = {
-  paddingTop: 180,
-  paddingBottom: 300,
-  paddingRight: 140,
-  paddingLeft: 60,
-  boxSizing: 'border-box',
-};
-
-type TextCompProps = {
-  title: string;
-  subtitle: string;
-  isHookScene?: boolean;
-};
-
-// ─── Componentes de texto por estilo ────────────────────────────────────────
-
-const CinematicText: React.FC<TextCompProps> = ({ title, subtitle, isHookScene = false }) => {
+// ─── Subtítulos dinámicos palabra-a-palabra (@remotion/captions) ───────────
+const DynamicCaptionsOverlay: React.FC<{ captions: Caption[] }> = ({ captions }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const fadeOut = useFadeOut(frame);
 
-  const titleOpacity = (isHookScene
-    ? 1
-    : interpolate(frame, [0, Math.max(1, fps * 0.25)], [0.85, 1], { extrapolateRight: 'clamp', easing: Easing.bezier(0.16, 1, 0.3, 1) })
-  ) * fadeOut;
-  const titleY = isHookScene
-    ? 0
-    : interpolate(frame, [0, Math.max(1, fps * 0.3)], [24, 0], { extrapolateRight: 'clamp', easing: Easing.bezier(0.16, 1, 0.3, 1) });
-  const subOpacity = interpolate(frame, [fps * 0.3, fps * 0.9], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }) * fadeOut;
-  const lineScale = isHookScene
-    ? 1
-    : interpolate(frame, [fps * 0.2, fps * 0.7], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+  const { pages } = useMemo(() => {
+    return createTikTokStyleCaptions({
+      captions,
+      combineTokensWithinMilliseconds: 1050,
+    });
+  }, [captions]);
 
-  return (
-    <AbsoluteFill style={{ justifyContent: 'flex-end', alignItems: 'flex-start', ...IG_SAFE_ZONE }}>
-      <div>
-        <p style={{ color: '#fff', fontSize: '82px', fontWeight: 900, fontFamily: FONT_TITLE, lineHeight: 1.05, textTransform: 'uppercase', letterSpacing: '-2px', textShadow: '0 4px 30px rgba(0,0,0,0.8)', opacity: titleOpacity, transform: `translateY(${titleY}px)`, margin: 0 }}>{title}</p>
-        <div style={{ height: '4px', background: 'linear-gradient(90deg, #00f0ff, #7b2fbe)', marginTop: '18px', transform: `scaleX(${lineScale * fadeOut})`, transformOrigin: 'left' }} />
-        <p style={{ color: 'rgba(255,255,255,0.85)', fontSize: '36px', fontWeight: 400, fontFamily: FONT_BODY, marginTop: '16px', opacity: subOpacity, letterSpacing: '1px' }}>{subtitle}</p>
-      </div>
-    </AbsoluteFill>
-  );
-};
+  const currentTimeMs = (frame / fps) * 1000;
+  const currentPage = pages.find((page, idx) => {
+    const nextPage = pages[idx + 1];
+    const endMs = nextPage ? nextPage.startMs : page.startMs + 2800;
+    return currentTimeMs >= page.startMs && currentTimeMs < endMs;
+  });
 
-const GlitchText: React.FC<TextCompProps> = ({ title, subtitle, isHookScene = false }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const fadeOut = useFadeOut(frame);
+  if (!currentPage) return null;
 
-  const glitchFrames = [12, 28, 72, 105, 130];
-  const isGlitch = glitchFrames.some(f => Math.abs(frame - f) < 3);
-  const offsetR = isGlitch ? Math.sin(frame * 37) * 6 : 0;
-  const offsetB = isGlitch ? Math.sin(frame * 53 + 1) * -5 : 0;
-
-  const enter = (isHookScene
-    ? 1
-    : interpolate(frame, [0, Math.max(1, fps * 0.25)], [0.85, 1], { extrapolateRight: 'clamp', easing: Easing.bezier(0.34, 1.56, 0.64, 1) })
-  ) * fadeOut;
-  const scaleIn = isHookScene
-    ? 1
-    : interpolate(frame, [0, Math.max(1, fps * 0.25)], [0.94, 1], { extrapolateRight: 'clamp', easing: Easing.bezier(0.34, 1.56, 0.64, 1) });
-
-  const titleStyle: React.CSSProperties = { fontSize: '90px', fontWeight: 900, textTransform: 'uppercase', fontFamily: FONT_MONO, lineHeight: 1, margin: 0, opacity: enter, transform: `scale(${scaleIn})` };
+  const pageAgeFrames = Math.max(0, Math.round(((currentTimeMs - currentPage.startMs) / 1000) * fps));
+  const popScale = spring({
+    frame: pageAgeFrames,
+    fps,
+    config: { damping: 16, stiffness: 260, mass: 0.6 },
+    from: 0.90,
+    to: 1,
+  });
 
   return (
-    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', ...IG_SAFE_ZONE }}>
-      <div style={{ textAlign: 'center', position: 'relative', maxWidth: '100%' }}>
-        <p style={{ ...titleStyle, color: 'rgba(255,50,50,0.75)', position: 'absolute', left: 0, right: 0, transform: `scale(${scaleIn}) translateX(${offsetR}px)` }}>{title}</p>
-        <p style={{ ...titleStyle, color: 'rgba(50,100,255,0.75)', position: 'absolute', left: 0, right: 0, transform: `scale(${scaleIn}) translateX(${offsetB}px)` }}>{title}</p>
-        <p style={{ ...titleStyle, color: '#fff', position: 'relative' }}>{title}</p>
-        <Sequence from={fps * 0.4} premountFor={fps}>
-          <p style={{ color: '#0ff', fontSize: '34px', fontFamily: FONT_MONO, letterSpacing: '4px', marginTop: '24px', opacity: interpolate(frame - fps * 0.4, [0, fps * 0.4], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }) * fadeOut }}>{'>  '}{subtitle}</p>
-        </Sequence>
-      </div>
-    </AbsoluteFill>
-  );
-};
-
-const SlideUpText: React.FC<TextCompProps> = ({ title, subtitle, isHookScene = false }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const fadeOut = useFadeOut(frame);
-  const words = title.split(' ');
-
-  return (
-    <AbsoluteFill style={{ justifyContent: 'flex-end', ...IG_SAFE_ZONE }}>
-      <div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', overflow: 'hidden' }}>
-          {words.map((word, i) => {
-            const delay = isHookScene ? 0 : i * 3;
-            const progress = isHookScene
-              ? 1
-              : interpolate(frame - delay, [0, Math.max(1, fps * 0.3)], [0.85, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.bezier(0.22, 1, 0.36, 1) });
-            const offsetY = isHookScene ? 0 : interpolate(progress, [0.85, 1], [24, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+    <AbsoluteFill
+      style={{
+        justifyContent: 'flex-end',
+        alignItems: 'center',
+        paddingTop: 180,
+        paddingBottom: 315,
+        paddingLeft: 56,
+        paddingRight: 130,
+        pointerEvents: 'none',
+        zIndex: 30,
+      }}
+    >
+      <div
+        style={{
+          background: 'rgba(10, 22, 15, 0.84)',
+          border: '2px solid rgba(34, 197, 94, 0.45)',
+          borderRadius: 18,
+          padding: '16px 26px',
+          maxWidth: '100%',
+          boxShadow: '0 14px 36px rgba(0,0,0,0.55)',
+          transform: `scale(${popScale})`,
+        }}
+      >
+        <p
+          style={{
+            margin: 0,
+            textAlign: 'center',
+            fontFamily: FONT_DISPLAY,
+            fontSize: 48,
+            fontWeight: 900,
+            lineHeight: 1.22,
+            letterSpacing: '-0.5px',
+            textTransform: 'uppercase',
+            whiteSpace: 'pre-wrap',
+            textShadow: '0 3px 10px rgba(0,0,0,0.9)',
+          }}
+        >
+          {currentPage.tokens.map((token, idx) => {
+            const isActive = token.fromMs <= currentTimeMs && token.toMs > currentTimeMs;
             return (
-              <div key={i} style={{ overflow: 'hidden' }}>
-                <span style={{ display: 'block', color: '#fff', fontSize: '80px', fontWeight: 900, fontFamily: FONT_BODY, textTransform: 'uppercase', lineHeight: 1.1, textShadow: '0 8px 30px rgba(0,0,0,0.9)', transform: `translateY(${offsetY}px)`, opacity: progress * fadeOut }}>{word}</span>
-              </div>
+              <span
+                key={`${token.fromMs}_${idx}`}
+                style={{
+                  color: isActive ? BRAND.gold : BRAND.cream,
+                  display: 'inline-block',
+                  transform: isActive ? 'scale(1.07)' : 'scale(1)',
+                  textShadow: isActive
+                    ? '0 0 18px rgba(250,204,21,0.55), 0 3px 8px rgba(0,0,0,0.95)'
+                    : '0 3px 8px rgba(0,0,0,0.95)',
+                }}
+              >
+                {token.text}
+              </span>
             );
           })}
+        </p>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+// ─── Componentes de texto y Motion Graphics HelpMeAgro ──────────────────────
+type OverlayProps = {
+  title: string;
+  subtitle: string;
+  isHookScene: boolean;
+  hasCaptions: boolean;
+  durationFrames: number;
+  statBadge: StatBadge | null;
+  ctaBadge: string | null;
+  brandTag: string | null;
+};
+
+function useSceneFadeOut(frame: number, durationFrames: number): number {
+  const start = Math.max(10, durationFrames - 14);
+  return interpolate(frame, [start, durationFrames], [1, 0], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.bezier(0.4, 0, 1, 1),
+  });
+}
+
+function isHighlightWord(word: string): boolean {
+  return /[\d€%+]/.test(word) || word.length >= 9;
+}
+
+/** 1. EDITORIAL-HOOK: Impacto inmediato en frame 0 (0ms delay para frenar scroll) */
+const EditorialHookOverlay: React.FC<OverlayProps> = ({
+  title,
+  subtitle,
+  isHookScene,
+  hasCaptions,
+  durationFrames,
+  brandTag,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const fadeOut = useSceneFadeOut(frame, durationFrames);
+
+  const slideY = isHookScene
+    ? 0
+    : spring({ frame, fps, config: { damping: 16, stiffness: 200 }, from: 28, to: 0 });
+  const accentScale = isHookScene
+    ? 1
+    : interpolate(frame, [0, 12], [0.2, 1], { extrapolateRight: 'clamp' });
+  const words = (title || '').trim().split(/\s+/).filter(Boolean);
+
+  return (
+    <AbsoluteFill
+      style={{
+        ...IG_SAFE_ZONE,
+        justifyContent: hasCaptions ? 'flex-start' : 'center',
+        alignItems: 'flex-start',
+        opacity: fadeOut,
+      }}
+    >
+      <div style={{ transform: `translateY(${slideY}px)`, maxWidth: '100%' }}>
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 10,
+            background: BRAND.emerald,
+            border: `2px solid ${BRAND.gold}`,
+            borderRadius: 999,
+            padding: '8px 22px',
+            marginBottom: 20,
+            boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+          }}
+        >
+          <span style={{ width: 10, height: 10, borderRadius: 99, background: BRAND.gold, display: 'inline-block' }} />
+          <span
+            style={{
+              color: BRAND.cream,
+              fontFamily: FONT_BODY,
+              fontSize: 22,
+              fontWeight: 800,
+              letterSpacing: '1.6px',
+              textTransform: 'uppercase',
+            }}
+          >
+            {brandTag || 'CAMPO AL DÍA · HELPMEAGRO'}
+          </span>
         </div>
-        <Sequence from={fps * 0.6} premountFor={fps}>
-          <p style={{ color: 'rgba(255,255,255,0.80)', fontSize: '36px', fontFamily: FONT_BODY, marginTop: '14px', opacity: interpolate(frame - fps * 0.6, [0, fps * 0.4], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }) * fadeOut }}>{subtitle}</p>
-        </Sequence>
-      </div>
-    </AbsoluteFill>
-  );
-};
 
-const ZoomRevealText: React.FC<TextCompProps> = ({ title, subtitle, isHookScene = false }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const fadeOut = useFadeOut(frame);
+        <h1
+          style={{
+            margin: 0,
+            fontFamily: FONT_DISPLAY,
+            fontSize: words.length > 6 ? 64 : 76,
+            fontWeight: 900,
+            lineHeight: 1.06,
+            letterSpacing: '-1.5px',
+            textTransform: 'uppercase',
+            color: BRAND.cream,
+            textShadow: '0 6px 28px rgba(0,0,0,0.92), 0 2px 6px rgba(0,0,0,1)',
+          }}
+        >
+          {words.map((w, idx) => (
+            <span
+              key={idx}
+              style={{
+                color: isHighlightWord(w) ? BRAND.gold : BRAND.cream,
+                marginRight: 14,
+                display: 'inline-block',
+              }}
+            >
+              {w}
+            </span>
+          ))}
+        </h1>
 
-  const reveal = (isHookScene
-    ? 1
-    : interpolate(frame, [0, Math.max(1, fps * 0.3)], [0.85, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.bezier(0.16, 1, 0.3, 1) })
-  ) * fadeOut;
-  const titleScale = isHookScene
-    ? 1
-    : interpolate(frame, [0, Math.max(1, fps * 0.3)], [1.15, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.bezier(0.16, 1, 0.3, 1) });
+        <div
+          style={{
+            width: 180,
+            height: 6,
+            borderRadius: 99,
+            background: `linear-gradient(90deg, ${BRAND.gold}, ${BRAND.greenBright})`,
+            marginTop: 22,
+            transform: `scaleX(${accentScale})`,
+            transformOrigin: 'left',
+          }}
+        />
 
-  return (
-    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center', ...IG_SAFE_ZONE }}>
-      <div>
-        <p style={{ color: '#fff', fontSize: '94px', fontWeight: 900, fontFamily: FONT_TITLE, textTransform: 'uppercase', lineHeight: 1.0, textShadow: '0 0 60px rgba(255,255,255,0.4)', opacity: reveal, transform: `scale(${titleScale})`, margin: 0 }}>{title}</p>
-        <Sequence from={fps * 0.5} premountFor={fps}>
-          <p style={{ color: '#fff', fontSize: '38px', marginTop: '28px', fontFamily: FONT_BODY, letterSpacing: '8px', textTransform: 'uppercase', opacity: interpolate(frame - fps * 0.5, [0, fps * 0.4], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }) * fadeOut }}>{subtitle}</p>
-        </Sequence>
-      </div>
-    </AbsoluteFill>
-  );
-};
-
-const SplitText: React.FC<TextCompProps> = ({ title, subtitle, isHookScene = false }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const fadeOut = useFadeOut(frame);
-
-  const enterLeft = isHookScene
-    ? 0
-    : interpolate(frame, [0, Math.max(1, fps * 0.3)], [-80, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.bezier(0.22, 1, 0.36, 1) });
-  const enterRight = interpolate(frame, [fps * 0.25, fps * 0.85], [160, 0], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.bezier(0.22, 1, 0.36, 1) });
-  const opLeft = (isHookScene
-    ? 1
-    : interpolate(frame, [0, Math.max(1, fps * 0.25)], [0.85, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
-  ) * fadeOut;
-  const opRight = interpolate(frame, [fps * 0.25, fps * 0.7], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }) * fadeOut;
-
-  return (
-    <AbsoluteFill style={{ justifyContent: 'center', flexDirection: 'column', gap: '20px', ...IG_SAFE_ZONE }}>
-      <p style={{ color: '#fff', fontSize: '86px', fontWeight: 900, fontFamily: FONT_TITLE, textTransform: 'uppercase', lineHeight: 1.05, margin: 0, textShadow: '0 6px 30px rgba(0,0,0,0.8)', transform: `translateX(${enterLeft}px)`, opacity: opLeft }}>{title}</p>
-      <p style={{ color: 'rgba(255,255,255,0.80)', fontSize: '38px', fontFamily: FONT_BODY, textAlign: 'right', margin: 0, transform: `translateX(${enterRight}px)`, opacity: opRight }}>{subtitle}</p>
-    </AbsoluteFill>
-  );
-};
-
-const TypewriterText: React.FC<TextCompProps> = ({ title, subtitle, isHookScene = false }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const fadeOut = useFadeOut(frame);
-
-  const titleChars = isHookScene ? title.length : Math.max(1, Math.floor((frame + 2) / 2));
-  const titleVisible = title.slice(0, titleChars);
-  const subStart = isHookScene ? fps * 0.3 : (title.length * 2) + fps * 0.3;
-  const subChars = Math.max(0, Math.floor((frame - subStart) / 1.5));
-  const subVisible = subtitle.slice(0, subChars);
-  const cursor = frame % 30 < 20 ? '|' : '';
-
-  return (
-    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'flex-start', opacity: fadeOut, ...IG_SAFE_ZONE }}>
-      <div>
-        <p style={{ color: '#fff', fontSize: '74px', fontWeight: 700, fontFamily: FONT_MONO, lineHeight: 1.1, textTransform: 'uppercase', textShadow: '0 4px 20px rgba(0,0,0,0.9)', margin: 0 }}>{titleVisible}{titleChars < title.length ? cursor : ''}</p>
-        {subVisible.length > 0 && (
-          <p style={{ color: '#0ff', fontSize: '34px', fontFamily: FONT_MONO, marginTop: '20px', letterSpacing: '2px' }}>{subVisible}{subChars < subtitle.length ? cursor : ''}</p>
-        )}
-      </div>
-    </AbsoluteFill>
-  );
-};
-
-/** NEON-GLOW — título con resplandor neón animado */
-const NeonGlowText: React.FC<TextCompProps> = ({ title, subtitle, isHookScene = false }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const fadeOut = useFadeOut(frame);
-
-  const enter = (isHookScene
-    ? 1
-    : interpolate(frame, [0, Math.max(1, fps * 0.25)], [0.85, 1], { extrapolateRight: 'clamp', easing: Easing.bezier(0.16, 1, 0.3, 1) })
-  ) * fadeOut;
-  const glowPulse = Math.sin(frame * 0.08) * 15 + 40;
-  const subEnter = interpolate(frame, [fps * 0.4, fps * 1.0], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }) * fadeOut;
-
-  return (
-    <AbsoluteFill style={{ justifyContent: 'center', alignItems: 'center', textAlign: 'center', ...IG_SAFE_ZONE }}>
-      <div>
-        <p style={{ color: '#00f0ff', fontSize: '88px', fontWeight: 900, fontFamily: FONT_BODY, textTransform: 'uppercase', lineHeight: 1.05, margin: 0, opacity: enter, textShadow: `0 0 ${glowPulse}px rgba(0,240,255,0.6), 0 0 ${glowPulse * 2}px rgba(0,240,255,0.3), 0 4px 20px rgba(0,0,0,0.9)`, letterSpacing: '-1px' }}>{title}</p>
-        <p style={{ color: 'rgba(255,255,255,0.7)', fontSize: '36px', fontFamily: FONT_BODY, fontWeight: 400, marginTop: '24px', opacity: subEnter, letterSpacing: '3px' }}>{subtitle}</p>
-      </div>
-    </AbsoluteFill>
-  );
-};
-
-/** MINIMAL-BAR — barra inferior con texto limpio (talking-head friendly) en zona segura 9:16 */
-const MinimalBarText: React.FC<TextCompProps> = ({ title, subtitle, isHookScene = false }) => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const fadeOut = useFadeOut(frame);
-
-  const barSlide = isHookScene
-    ? 0
-    : interpolate(frame, [0, Math.max(1, fps * 0.25)], [24, 0], { extrapolateRight: 'clamp', easing: Easing.bezier(0.22, 1, 0.36, 1) });
-  const textOp = (isHookScene
-    ? 1
-    : interpolate(frame, [0, Math.max(1, fps * 0.25)], [0.85, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' })
-  ) * fadeOut;
-  const accentWidth = isHookScene
-    ? 100
-    : interpolate(frame, [0, Math.max(1, fps * 0.4)], [30, 100], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
-
-  return (
-    <AbsoluteFill style={{ justifyContent: 'flex-end', ...IG_SAFE_ZONE }}>
-      <div style={{ background: 'rgba(0,0,0,0.78)', backdropFilter: 'blur(16px)', borderRadius: '16px', padding: '24px 32px', transform: `translateY(${barSlide}px)`, opacity: fadeOut }}>
-        <div style={{ width: `${accentWidth}%`, height: '2px', background: 'linear-gradient(90deg, #c4a35a, #2d6a4f)', marginBottom: '14px' }} />
-        <p style={{ color: '#fff', fontSize: '48px', fontWeight: 800, fontFamily: FONT_BODY, textTransform: 'uppercase', lineHeight: 1.1, margin: 0, opacity: textOp }}>{title}</p>
-        {subtitle ? (
-          <p style={{ color: 'rgba(255,255,255,0.65)', fontSize: '26px', fontFamily: FONT_BODY, fontWeight: 400, marginTop: '8px', opacity: textOp }}>{subtitle}</p>
+        {subtitle && !hasCaptions ? (
+          <p
+            style={{
+              margin: '18px 0 0 0',
+              fontFamily: FONT_BODY,
+              fontSize: 34,
+              fontWeight: 600,
+              lineHeight: 1.3,
+              color: 'rgba(250, 248, 244, 0.92)',
+              textShadow: '0 3px 14px rgba(0,0,0,0.9)',
+            }}
+          >
+            {subtitle}
+          </p>
         ) : null}
       </div>
     </AbsoluteFill>
   );
 };
 
-// ─── Mapa de componentes de texto ───────────────────────────────────────────
-const TEXT_COMPONENTS: Record<StyleId, React.FC<TextCompProps>> = {
-  'cinematic':   CinematicText,
-  'glitch':      GlitchText,
-  'slide-up':    SlideUpText,
-  'zoom-reveal': ZoomRevealText,
-  'split':       SplitText,
-  'typewriter':  TypewriterText,
-  'neon-glow':   NeonGlowText,
-  'minimal-bar': MinimalBarText,
-};
-
-// ─── Escena individual ──────────────────────────────────────────────────────
-const Scene: React.FC<{
-  url: string;
-  title: string;
-  subtitle: string;
-  sceneIndex: number;
-  totalScenes: number;
-  animationStyle?: string | null;
-  hasNativeAudio?: boolean;
-  role?: SceneRole | null;
-  spokenDialog?: string | null;
-}> = ({
-  url, title, subtitle, sceneIndex, totalScenes, animationStyle,
-  hasNativeAudio, role, spokenDialog,
+/** 2. DATA-STAT: Tarjeta animada estilo Vox / Pizarra de subasta */
+const DataStatOverlay: React.FC<OverlayProps> = ({
+  title,
+  subtitle,
+  isHookScene,
+  hasCaptions,
+  durationFrames,
+  statBadge,
+  brandTag,
 }) => {
-  const isTalking = role === 'talking' || !!spokenDialog;
-  const requested = (animationStyle || '').toLowerCase().replace(/_/g, '-') as StyleId;
-  // Talking-head: barra inferior corta para no tapar la cara
-  const styleId: StyleId = isTalking
-    ? 'minimal-bar'
-    : (ANIMATION_STYLES.includes(requested)
-      ? requested
-      : ANIMATION_STYLES[sceneIndex % ANIMATION_STYLES.length]);
-  const TextComp = TEXT_COMPONENTS[styleId];
-  // Diálogo/lip-sync a volumen pleno; B-roll con ambiente un poco más bajo; sin audio → 0
-  const isVideo = url.toLowerCase().includes('.mp4');
-  const clipVolume = isTalking ? 1 : (isVideo && hasNativeAudio ? 0.65 : (isVideo ? 0.45 : 0));
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const fadeOut = useSceneFadeOut(frame, durationFrames);
 
-  const displayTitle = isTalking
-    ? title.trim().split(/\s+/).slice(0, 6).join(' ')
-    : title;
-  const displaySubtitle = isTalking
-    ? (subtitle || '').trim().split(/\s+/).slice(0, 8).join(' ')
-    : subtitle;
+  const cardScale = isHookScene
+    ? 1
+    : spring({ frame, fps, config: { damping: 14, stiffness: 210 }, from: 0.86, to: 1 });
+  const barWidth = interpolate(frame, [4, 24], [12, 100], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.bezier(0.16, 1, 0.3, 1),
+  });
+
+  const trend = statBadge?.trend || 'neutral';
+  const trendColor = trend === 'up' ? BRAND.greenBright : trend === 'down' ? BRAND.alertRed : BRAND.gold;
+  const trendLabel = trend === 'up' ? '▲ AL ALZA' : trend === 'down' ? '▼ ALERTA' : '● DATO CLAVE';
 
   return (
-    <AbsoluteFill style={{ backgroundColor: '#000' }}>
-      <SceneBackground url={url} styleId={styleId} clipVolume={clipVolume} />
-      <Gradient styleId={styleId} talkingHead={isTalking} />
-      <TextComp title={displayTitle} subtitle={displaySubtitle} isHookScene={sceneIndex === 0} />
-      <ProgressBar sceneIndex={sceneIndex} totalScenes={totalScenes} />
+    <AbsoluteFill
+      style={{
+        ...IG_SAFE_ZONE,
+        justifyContent: hasCaptions ? 'flex-start' : 'center',
+        alignItems: 'stretch',
+        opacity: fadeOut,
+      }}
+    >
+      <div
+        style={{
+          background: 'rgba(10, 28, 19, 0.88)',
+          border: `2px solid ${trendColor}`,
+          borderRadius: 24,
+          padding: '30px 34px',
+          boxShadow: '0 22px 50px rgba(0,0,0,0.65)',
+          transform: `scale(${cardScale})`,
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+          <span
+            style={{
+              fontFamily: FONT_BODY,
+              fontSize: 22,
+              fontWeight: 800,
+              letterSpacing: '1.5px',
+              textTransform: 'uppercase',
+              color: 'rgba(250,248,244,0.8)',
+            }}
+          >
+            {brandTag || 'DATO DE CAMPO'}
+          </span>
+          <span
+            style={{
+              background: trendColor,
+              color: '#06150d',
+              fontFamily: FONT_BODY,
+              fontSize: 20,
+              fontWeight: 900,
+              padding: '6px 14px',
+              borderRadius: 999,
+              letterSpacing: '0.8px',
+            }}
+          >
+            {trendLabel}
+          </span>
+        </div>
+
+        <p
+          style={{
+            margin: 0,
+            fontFamily: FONT_DISPLAY,
+            fontSize: statBadge?.value ? 86 : 62,
+            fontWeight: 900,
+            lineHeight: 1.05,
+            color: BRAND.gold,
+            letterSpacing: '-1.5px',
+            textShadow: '0 4px 20px rgba(0,0,0,0.6)',
+          }}
+        >
+          {statBadge?.value || title}
+        </p>
+
+        <div
+          style={{
+            height: 8,
+            borderRadius: 99,
+            background: 'rgba(255,255,255,0.12)',
+            marginTop: 18,
+            marginBottom: 16,
+            overflow: 'hidden',
+          }}
+        >
+          <div
+            style={{
+              width: `${barWidth}%`,
+              height: '100%',
+              background: `linear-gradient(90deg, ${BRAND.greenBright}, ${trendColor})`,
+              borderRadius: 99,
+            }}
+          />
+        </div>
+
+        <p
+          style={{
+            margin: 0,
+            fontFamily: FONT_BODY,
+            fontSize: 34,
+            fontWeight: 700,
+            color: BRAND.cream,
+            lineHeight: 1.25,
+          }}
+        >
+          {statBadge?.label || title}
+        </p>
+
+        {(statBadge?.compare || (!hasCaptions && subtitle)) ? (
+          <p
+            style={{
+              margin: '10px 0 0 0',
+              fontFamily: FONT_BODY,
+              fontSize: 26,
+              fontWeight: 500,
+              color: 'rgba(250,248,244,0.78)',
+            }}
+          >
+            {statBadge?.compare || subtitle}
+          </p>
+        ) : null}
+      </div>
     </AbsoluteFill>
   );
 };
 
-// ─── Selección de transición ────────────────────────────────────────────────
+/** 3. KINETIC-EDITORIAL: Palabras escalonadas con física spring y acento dorado */
+const KineticEditorialOverlay: React.FC<OverlayProps> = ({
+  title,
+  subtitle,
+  isHookScene,
+  hasCaptions,
+  durationFrames,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const fadeOut = useSceneFadeOut(frame, durationFrames);
+  const words = (title || '').trim().split(/\s+/).filter(Boolean);
+
+  return (
+    <AbsoluteFill
+      style={{
+        ...IG_SAFE_ZONE,
+        justifyContent: hasCaptions ? 'flex-start' : 'flex-end',
+        alignItems: 'flex-start',
+        opacity: fadeOut,
+      }}
+    >
+      <div style={{ maxWidth: '100%' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px 14px' }}>
+          {words.map((word, i) => {
+            const delay = isHookScene ? 0 : i * 2;
+            const prog = isHookScene
+              ? 1
+              : spring({ frame: Math.max(0, frame - delay), fps, config: { damping: 15, stiffness: 220 } });
+            const y = interpolate(prog, [0, 1], [26, 0]);
+            const highlight = isHighlightWord(word);
+            return (
+              <span
+                key={i}
+                style={{
+                  display: 'inline-block',
+                  fontFamily: FONT_DISPLAY,
+                  fontSize: words.length > 6 ? 58 : 70,
+                  fontWeight: 900,
+                  lineHeight: 1.08,
+                  textTransform: 'uppercase',
+                  color: highlight ? BRAND.gold : BRAND.cream,
+                  background: highlight ? 'rgba(12, 45, 28, 0.85)' : 'transparent',
+                  padding: highlight ? '4px 12px' : 0,
+                  borderRadius: highlight ? 10 : 0,
+                  textShadow: '0 6px 24px rgba(0,0,0,0.92)',
+                  transform: `translateY(${y}px)`,
+                  opacity: Math.max(isHookScene ? 1 : 0.01, prog),
+                }}
+              >
+                {word}
+              </span>
+            );
+          })}
+        </div>
+
+        {subtitle && !hasCaptions ? (
+          <div
+            style={{
+              marginTop: 18,
+              borderLeft: `5px solid ${BRAND.greenBright}`,
+              paddingLeft: 18,
+              opacity: interpolate(frame, [6, 18], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' }),
+            }}
+          >
+            <p
+              style={{
+                margin: 0,
+                fontFamily: FONT_BODY,
+                fontSize: 32,
+                fontWeight: 600,
+                color: 'rgba(250,248,244,0.9)',
+                textShadow: '0 3px 12px rgba(0,0,0,0.9)',
+              }}
+            >
+              {subtitle}
+            </p>
+          </div>
+        ) : null}
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+/** 4. LOWER-THIRD-PRO: Barra broadcast limpia para presentador/talking-head */
+const LowerThirdProOverlay: React.FC<OverlayProps> = ({
+  title,
+  subtitle,
+  isHookScene,
+  hasCaptions,
+  durationFrames,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const fadeOut = useSceneFadeOut(frame, durationFrames);
+
+  const slideX = isHookScene
+    ? 0
+    : spring({ frame, fps, config: { damping: 18, stiffness: 200 }, from: -36, to: 0 });
+
+  return (
+    <AbsoluteFill
+      style={{
+        ...IG_SAFE_ZONE,
+        justifyContent: hasCaptions ? 'flex-start' : 'flex-end',
+        alignItems: 'flex-start',
+        opacity: fadeOut,
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'stretch',
+          background: BRAND.scrimDark,
+          borderRadius: 16,
+          overflow: 'hidden',
+          border: '1px solid rgba(250, 204, 21, 0.35)',
+          boxShadow: '0 14px 36px rgba(0,0,0,0.55)',
+          transform: `translateX(${slideX}px)`,
+          maxWidth: '100%',
+        }}
+      >
+        <div style={{ width: 10, background: `linear-gradient(180deg, ${BRAND.gold}, ${BRAND.greenBright})` }} />
+        <div style={{ padding: '18px 26px' }}>
+          <p
+            style={{
+              margin: 0,
+              fontFamily: FONT_DISPLAY,
+              fontSize: 42,
+              fontWeight: 900,
+              lineHeight: 1.12,
+              textTransform: 'uppercase',
+              color: BRAND.cream,
+            }}
+          >
+            {title}
+          </p>
+          {subtitle && !hasCaptions ? (
+            <p
+              style={{
+                margin: '8px 0 0 0',
+                fontFamily: FONT_BODY,
+                fontSize: 26,
+                fontWeight: 500,
+                color: 'rgba(250,248,244,0.82)',
+              }}
+            >
+              {subtitle}
+            </p>
+          ) : null}
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+/** 5. CTA-CARD: Tarjeta de cierre orientada a guardados/compartidos + marca HelpMeAgro */
+const CtaCardOverlay: React.FC<OverlayProps> = ({
+  title,
+  subtitle,
+  hasCaptions,
+  durationFrames,
+  ctaBadge,
+}) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const fadeOut = useSceneFadeOut(frame, durationFrames);
+
+  const scaleIn = spring({ frame, fps, config: { damping: 15, stiffness: 200 }, from: 0.9, to: 1 });
+  const pulse = 1 + Math.sin(frame * 0.16) * 0.025;
+
+  return (
+    <AbsoluteFill
+      style={{
+        ...IG_SAFE_ZONE,
+        justifyContent: hasCaptions ? 'flex-start' : 'center',
+        alignItems: 'center',
+        textAlign: 'center',
+        opacity: fadeOut,
+      }}
+    >
+      <div
+        style={{
+          background: 'rgba(10, 28, 19, 0.90)',
+          border: `2px solid ${BRAND.gold}`,
+          borderRadius: 26,
+          padding: '32px 36px',
+          boxShadow: '0 24px 56px rgba(0,0,0,0.68)',
+          transform: `scale(${scaleIn})`,
+          maxWidth: '100%',
+        }}
+      >
+        <p
+          style={{
+            margin: '0 0 12px 0',
+            fontFamily: FONT_BODY,
+            fontSize: 22,
+            fontWeight: 800,
+            letterSpacing: '2px',
+            textTransform: 'uppercase',
+            color: BRAND.greenBright,
+          }}
+        >
+          HELPMEAGRO · APP DE CAMPO
+        </p>
+
+        <p
+          style={{
+            margin: 0,
+            fontFamily: FONT_DISPLAY,
+            fontSize: 54,
+            fontWeight: 900,
+            lineHeight: 1.12,
+            textTransform: 'uppercase',
+            color: BRAND.cream,
+          }}
+        >
+          {title}
+        </p>
+
+        {subtitle && !hasCaptions ? (
+          <p
+            style={{
+              margin: '14px 0 0 0',
+              fontFamily: FONT_BODY,
+              fontSize: 28,
+              fontWeight: 500,
+              color: 'rgba(250,248,244,0.86)',
+            }}
+          >
+            {subtitle}
+          </p>
+        ) : null}
+
+        <div
+          style={{
+            marginTop: 24,
+            display: 'inline-block',
+            background: BRAND.gold,
+            color: '#071c11',
+            fontFamily: FONT_DISPLAY,
+            fontSize: 28,
+            fontWeight: 900,
+            padding: '14px 30px',
+            borderRadius: 999,
+            textTransform: 'uppercase',
+            letterSpacing: '0.6px',
+            transform: `scale(${pulse})`,
+            boxShadow: '0 8px 24px rgba(250,204,21,0.45)',
+          }}
+        >
+          {ctaBadge || 'GUÁRDALO Y COMPÁRTELO'}
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+const OVERLAY_BY_STYLE: Record<StyleId, React.FC<OverlayProps>> = {
+  'editorial-hook': EditorialHookOverlay,
+  'data-stat': DataStatOverlay,
+  'kinetic-editorial': KineticEditorialOverlay,
+  'lower-third-pro': LowerThirdProOverlay,
+  'cta-card': CtaCardOverlay,
+};
+
+// ─── Escena individual ──────────────────────────────────────────────────────
+const Scene: React.FC<{
+  scene: SwarmScene;
+  sceneIndex: number;
+  totalScenes: number;
+  durationFrames: number;
+  sfxUrls?: SfxUrls | null;
+}> = ({ scene, sceneIndex, totalScenes, durationFrames, sfxUrls }) => {
+  const isTalking = scene.role === 'talking' || Boolean(scene.spokenDialog);
+  const isHook = sceneIndex === 0;
+  const isFinal = sceneIndex === totalScenes - 1;
+  const statBadge = inferStatBadge(scene);
+  const captions = Array.isArray(scene.captions) ? scene.captions : [];
+  const hasCaptions = captions.length > 0;
+
+  const styleId = resolveStyleId(scene.animationStyle, {
+    isTalking,
+    isHook,
+    isFinal,
+    hasStat: Boolean(statBadge),
+    hasCta: Boolean(scene.ctaBadge),
+    sceneIndex,
+  });
+
+  const OverlayComp = OVERLAY_BY_STYLE[styleId];
+  const isVideo = isVideoAsset(scene.url);
+  const hasVoiceOver = Boolean(scene.voiceOverUrl);
+  const clipVolume = hasVoiceOver
+    ? 0.15
+    : (isTalking ? 1 : (isVideo && scene.hasNativeAudio ? 0.65 : (isVideo ? 0.35 : 0)));
+
+  const displayTitle = isTalking
+    ? (scene.title || '').trim().split(/\s+/).slice(0, 6).join(' ')
+    : (scene.title || '');
+  const displaySubtitle = isTalking
+    ? (scene.subtitle || '').trim().split(/\s+/).slice(0, 8).join(' ')
+    : (scene.subtitle || '');
+
+  return (
+    <AbsoluteFill style={{ backgroundColor: BRAND.emeraldDark }}>
+      <SceneBackground
+        url={scene.url}
+        sceneIndex={sceneIndex}
+        durationFrames={durationFrames}
+        clipVolume={clipVolume}
+      />
+
+      <EditorialScrim talkingHead={isTalking} hasCaptions={hasCaptions} styleId={styleId} />
+
+      {/* Locución por escena (Edge-TTS nube para Reels de imágenes) */}
+      {scene.voiceOverUrl ? <Audio src={scene.voiceOverUrl} volume={1.0} /> : null}
+
+      {/* SFX sutiles de transición / impacto / cierre */}
+      {sceneIndex > 0 && sfxUrls?.whoosh ? (
+        <Sequence from={0} durationInFrames={18}>
+          <Audio src={sfxUrls.whoosh} volume={0.22} />
+        </Sequence>
+      ) : null}
+      {(styleId === 'data-stat' || isHook) && sfxUrls?.pop ? (
+        <Sequence from={2} durationInFrames={12}>
+          <Audio src={sfxUrls.pop} volume={0.18} />
+        </Sequence>
+      ) : null}
+      {isFinal && styleId === 'cta-card' && sfxUrls?.chime ? (
+        <Sequence from={4} durationInFrames={24}>
+          <Audio src={sfxUrls.chime} volume={0.16} />
+        </Sequence>
+      ) : null}
+
+      {displayTitle || statBadge ? (
+        <OverlayComp
+          title={displayTitle}
+          subtitle={displaySubtitle}
+          isHookScene={isHook}
+          hasCaptions={hasCaptions}
+          durationFrames={durationFrames}
+          statBadge={statBadge}
+          ctaBadge={scene.ctaBadge || null}
+          brandTag={scene.brandTag || null}
+        />
+      ) : null}
+
+      {hasCaptions ? <DynamicCaptionsOverlay captions={captions} /> : null}
+    </AbsoluteFill>
+  );
+};
+
+// ─── Transiciones editoriales ágiles (sin flip 3D barato) ───────────────────
 function getTransition(index: number): import('@remotion/transitions').TransitionPresentation<Record<string, unknown>> {
   const transitions = [
-    () => fade(),
     () => slide({ direction: 'from-right' }),
-    () => slide({ direction: 'from-left' }),
+    () => fade(),
     () => wipe({ direction: 'from-right' }),
-    () => flip({ direction: 'from-right' }),
+    () => slide({ direction: 'from-left' }),
   ];
   return transitions[index % transitions.length]() as import('@remotion/transitions').TransitionPresentation<Record<string, unknown>>;
 }
 
-// ─── Composición raíz ────────────────────────────────────────────────────────
+// ─── Composición raíz SwarmReel ─────────────────────────────────────────────
 export const SwarmReel: React.FC<SwarmReelProps> = ({
   scenes,
   bgmUrl = null,
-  bgmVolume = 0.28,
+  bgmVolume = 0.24,
+  sfxUrls = null,
 }) => {
   if (!scenes || scenes.length === 0) return null;
 
-  // Duck automático solo si hay diálogo nativo (no por ambiente B-roll)
-  const hasDialog = scenes.some(
-    (s) => s.role === 'talking' || !!s.spokenDialog
+  const totalFrames = calculateTotalSwarmFrames(scenes);
+  const hasAnyVoice = scenes.some(
+    (s) => s.role === 'talking' || Boolean(s.spokenDialog) || Boolean(s.voiceOverUrl)
   );
-  const effectiveBgmVolume = hasDialog ? Math.min(bgmVolume, 0.08) : bgmVolume;
+  const targetBgm = hasAnyVoice ? Math.min(bgmVolume, 0.085) : bgmVolume;
 
   return (
-    <AbsoluteFill style={{ backgroundColor: '#000' }}>
-      {bgmUrl ? <Audio src={bgmUrl} volume={effectiveBgmVolume} /> : null}
+    <AbsoluteFill style={{ backgroundColor: BRAND.emeraldDark }}>
+      {bgmUrl ? (
+        <Audio
+          src={bgmUrl}
+          volume={(f) => {
+            const fadeIn = interpolate(f, [0, 18], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp' });
+            const fadeOut = interpolate(f, [Math.max(0, totalFrames - 24), totalFrames], [1, 0], {
+              extrapolateLeft: 'clamp',
+              extrapolateRight: 'clamp',
+            });
+            return targetBgm * fadeIn * fadeOut;
+          }}
+        />
+      ) : null}
+
       <TransitionSeries>
-        {scenes.map((scene, i) => (
-          <React.Fragment key={i}>
-            <TransitionSeries.Sequence durationInFrames={SCENE_FRAMES}>
-              <Scene
-                url={scene.url}
-                title={scene.title}
-                subtitle={scene.subtitle}
-                sceneIndex={i}
-                totalScenes={scenes.length}
-                animationStyle={scene.animationStyle}
-                hasNativeAudio={scene.hasNativeAudio}
-                role={scene.role}
-                spokenDialog={scene.spokenDialog}
-              />
-            </TransitionSeries.Sequence>
-            {i < scenes.length - 1 && (
-              <TransitionSeries.Transition
-                presentation={getTransition(i)}
-                timing={i % 2 === 0
-                  ? linearTiming({ durationInFrames: TRANSITION_FRAMES })
-                  : springTiming({ config: { damping: 200 }, durationInFrames: TRANSITION_FRAMES })
-                }
-              />
-            )}
-          </React.Fragment>
-        ))}
+        {scenes.map((scene, i) => {
+          const durationFrames = resolveSceneFrames(scene);
+          return (
+            <React.Fragment key={i}>
+              <TransitionSeries.Sequence durationInFrames={durationFrames}>
+                <Scene
+                  scene={scene}
+                  sceneIndex={i}
+                  totalScenes={scenes.length}
+                  durationFrames={durationFrames}
+                  sfxUrls={sfxUrls}
+                />
+              </TransitionSeries.Sequence>
+              {i < scenes.length - 1 && (
+                <TransitionSeries.Transition
+                  presentation={getTransition(i)}
+                  timing={
+                    i % 2 === 0
+                      ? springTiming({ config: { damping: 200 }, durationInFrames: TRANSITION_FRAMES })
+                      : linearTiming({ durationInFrames: TRANSITION_FRAMES })
+                  }
+                />
+              )}
+            </React.Fragment>
+          );
+        })}
       </TransitionSeries>
+
+      <GlobalProgressBar totalFrames={totalFrames} />
     </AbsoluteFill>
   );
 };

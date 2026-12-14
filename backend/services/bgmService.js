@@ -81,11 +81,12 @@ class BgmService {
   }
 
   /**
-   * URL servida por Express para Remotion (file:// a veces falla en Windows).
+   * URL servida por Express en localhost para Remotion (evita 404 en proxies externos como IIS/MCP).
    */
   toPublicUrl(absolutePath, serverUrl) {
     if (!absolutePath) return null;
-    const base = (serverUrl || process.env.SERVER_URL || 'http://localhost:3001').trim().replace(/\/+$/, '');
+    const defaultLocal = `http://localhost:${process.env.PORT || 3001}`;
+    const base = (serverUrl || defaultLocal).trim().replace(/\/+$/, '');
     const fileName = path.basename(absolutePath);
     return `${base}/bgm/${encodeURIComponent(fileName)}`;
   }

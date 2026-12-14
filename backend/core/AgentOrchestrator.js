@@ -6,6 +6,8 @@ const productContextService = require('../services/productContextService');
 const geminiService = require('../services/geminiService');
 const videoService = require('../services/videoService');
 const bgmService = require('../services/bgmService');
+const ttsService = require('../services/ttsService');
+const sfxService = require('../services/sfxService');
 const EventEmitter = require('events');
 
 const OUTPUT_DIR = path.join(__dirname, '../output');
@@ -449,6 +451,22 @@ Devuelve JSON:
         }
 
         const brandPresenter = productContextService.getMetadata()?.presenterProfile || null;
+        const isImageReelPlan = (mediaType !== 'video');
+        const pacingRules = isImageReelPlan
+          ? `MODO REEL DE IMÁGENES NARRADO (Remotion + locución Edge-TTS + subtítulos dinámicos):
+          - Planifica 4 a 6 escenas ágiles (~3-4 segundos cada una, 16-22s total).
+          - CADA escena DEBE llevar "voiceOver" en español castellano natural y directo de campo (8-16 palabras por escena), narrando el gancho, los datos reales y el cierre.
+          - "spokenDialog" = null (en Reels de imágenes la voz va en voiceOver).
+          - Escena 1: "animationStyle": "editorial-hook" (gancho inmediato en frame 0, sin intro ni promo de app).
+          - Si una escena menciona precios, porcentajes o cifras reales, usa "animationStyle": "data-stat" e incluye "statBadge": { "value": "1,31 €/kg", "label": "Calabacín fino", "trend": "up|down|neutral", "compare": "vs 0,62 € en nov" }.
+          - Última escena: "animationStyle": "cta-card" con "ctaBadge" concreto (ej: "ENVÍALO POR WHATSAPP", "GUÁRDALO PARA EL CORTE").`
+          : `MODO REEL DE VÍDEO (clips IA de ~8s + montaje Remotion):
+          - Planifica 3 a 4 escenas (cada clip = ~8s).
+          - AUDIO NATIVO: "spokenDialog" en español castellano (máx 14 palabras) o null; "voiceOver" = null.
+          - Escena 1 = GANCHO inmediato (diálogo directo o dato de impacto). Producto/marca: ≥1-2 spokenDialog.
+          - Si una escena destaca una cifra o precio real, añade "statBadge": { "value": "...", "label": "...", "trend": "up|down|neutral", "compare": "..." }.
+          - Última escena: incluye "ctaBadge" concreto.`;
+
         const remotionPlan = await this.agents.remotionAgent.execute(`
           CONTENIDO GENERADO: ${JSON.stringify(projectState.content)}
           BRIEFING: ${effectiveBriefing}
@@ -457,30 +475,31 @@ Devuelve JSON:
           DIRECTIVA VISUAL OBLIGATORIA: ${JSON.stringify(visualDirective)}
           ${brandPresenter ? `PERSONAJE DE MARCA PREFERIDO: ${brandPresenter}` : ''}
 
-          Eres el PLANIFICADOR (pasada 1). NO escribas el prompt final de Veo.
-          promptVisual = intención corta (1-3 frases EN): sujeto + acción + lugar concreto.
-          Un optimizador posterior expandirá cada escena a 120-180 palabras.
+          Eres el PLANIFICADOR (pasada 1) con estética editorial HelpMeAgro (verde campo, dorado cosecha, crema).
+          NO uses estilos neón ni glitch. Estilos válidos: "editorial-hook", "data-stat", "kinetic-editorial", "lower-third-pro", "cta-card".
+          promptVisual = intención corta (1-3 frases EN): sujeto + acción + lugar concreto (sin texto dentro de la imagen).
+          Títulos concretos y breves (máx 5-6 palabras, NUNCA "Descubre Más", "Contenido de calidad").
 
-          RESTRICCIÓN: Cada clip Veo = EXACTAMENTE 8 SEGUNDOS.
-          AUDIO NATIVO VEO: spokenDialog en español castellano (máx 14 palabras) o null.
-          Escena 1 = GANCHO (diálogo o impacto visual). Producto/marca: ≥1-2 spokenDialog.
-          Títulos concretos (NUNCA "Descubre Más", "Contenido de calidad").
-          
+          ${pacingRules}
+
           Devuelve SOLO el JSON sin markdown:
           {
             "characterProfile": "Detailed English character lock OR null",
             "mood": "epic|calm|urgent|playful|dark|inspiring|farm|news",
             "visualDirective": { "colorPalette": "...", "photographyStyle": "...", "lightingSetup": "..." },
             "scenes": [
-              { 
-                "promptVisual": "Short EN intention: subject + action + specific place", 
+              {
+                "promptVisual": "Short EN intention: subject + action + specific place",
                 "spokenDialog": "Short Castilian Spanish line OR null",
-                "voiceOver": null,
-                "title": "SHORT TITLE", 
-                "subtitle": "short subtitle", 
-                "mood": "inspiring", 
-                "animationStyle": "cinematic", 
-                "requiredAsset": null 
+                "voiceOver": "Natural Castilian Spanish narration (8-16 words) for image reels OR null",
+                "title": "SHORT CONCRETE TITLE",
+                "subtitle": "short subtitle",
+                "brandTag": "MERCADO ALMERÍA",
+                "statBadge": null,
+                "ctaBadge": null,
+                "mood": "farm",
+                "animationStyle": "editorial-hook",
+                "requiredAsset": null
               }
             ]
           }
@@ -642,55 +661,104 @@ Devuelve JSON:
           throw error;
         }
 
+        const tempExtraFiles = [];
+        const localBase = `http://localhost:${process.env.PORT || 3001}`;
+        const toLocalAssetUrl = (u) => {
+          if (typeof u !== 'string') return u;
+          if (u.includes('/output/')) return `${localBase}${u.slice(u.indexOf('/output/'))}`;
+          return u.startsWith('http') ? u : `${localBase}${u.startsWith('/') ? '' : '/'}${u}`;
+        };
+
         for (let i = 0; i < totalScenes; i++) {
           const data = resultsByIndex[i];
-          const backgroundUrl = data.url;
+          let backgroundUrl = data.url;
           projectState.visuals.push(backgroundUrl);
           const sp = plannedScenes[i];
           const hasDialog = isVideoMedia && !!sp.spokenDialog;
+
+          let durationFrames = isVideoMedia ? 240 : 105; // 8s vídeo / 3.5s imagen por defecto
+          let voiceOverUrl = null;
+          let captions = [];
+
+          if (isVideoMedia) {
+            if (process.env.ENABLE_VIDEO_SILENCE_TRIM !== 'false' && typeof videoService.trimLeadingSilence === 'function') {
+              const trimRes = await videoService.trimLeadingSilence(backgroundUrl);
+              if (trimRes?.trimmed && trimRes.url) {
+                backgroundUrl = trimRes.url;
+                tempExtraFiles.push(trimRes.path);
+              }
+            }
+            if (typeof videoService.probeDurationSec === 'function') {
+              const probedSec = await videoService.probeDurationSec(backgroundUrl);
+              if (probedSec && probedSec >= 2.5 && probedSec <= 10) {
+                durationFrames = Math.max(75, Math.min(240, Math.round(probedSec * 30)));
+              }
+            }
+            if (hasDialog && sp.spokenDialog && typeof ttsService.buildApproximateCaptions === 'function') {
+              captions = ttsService.buildApproximateCaptions(sp.spokenDialog, Math.round((durationFrames / 30) * 1000), 150);
+            }
+          } else if (process.env.ENABLE_EDGE_TTS !== 'false' && typeof ttsService.synthesizeSceneNarration === 'function') {
+            const narrationText = sp.voiceOver || sp.spokenDialog || [sp.title, sp.subtitle].filter(Boolean).join('. ');
+            if (narrationText && narrationText.trim().length > 2) {
+              const ttsRes = await ttsService.synthesizeSceneNarration(narrationText);
+              if (ttsRes && ttsRes.audioUrl) {
+                voiceOverUrl = ttsRes.audioUrl;
+                captions = Array.isArray(ttsRes.captions) ? ttsRes.captions : [];
+                durationFrames = Math.max(85, Math.min(210, Math.round((ttsRes.durationMs / 1000) * 30) + 12));
+                if (ttsRes.audioPath) tempExtraFiles.push(ttsRes.audioPath);
+                console.log(`[Remotion] 🎙️ Escena ${i + 1} narrada (${ttsRes.durationSec}s, ${captions.length} palabras, ${durationFrames}f)`);
+              }
+            }
+          }
+
           scenes.push({
-            url: backgroundUrl.startsWith('http') ? backgroundUrl : `http://localhost:3001${backgroundUrl.startsWith('/') ? '' : '/'}${backgroundUrl}`,
+            url: toLocalAssetUrl(backgroundUrl),
             title: hasDialog ? this._shortTitle(sp.title, 6) : sp.title,
             subtitle: hasDialog ? this._shortTitle(sp.subtitle, 8) : sp.subtitle,
-            animationStyle: hasDialog ? 'minimal-bar' : (sp.animationStyle || null),
+            animationStyle: hasDialog ? 'lower-third-pro' : (sp.animationStyle || null),
             mood: sp.mood || null,
             spokenDialog: hasDialog ? sp.spokenDialog : null,
             voiceOver: sp.voiceOver || null,
+            voiceOverUrl,
+            captions,
+            durationFrames,
+            statBadge: sp.statBadge || null,
+            ctaBadge: sp.ctaBadge || null,
+            brandTag: sp.brandTag || null,
             hasNativeAudio: isVideoMedia && (data.hasAudio === true || hasDialog),
             role: hasDialog ? 'talking' : 'broll'
           });
         }
 
-        // Ordenar por índice original (talking/broll pueden completar desordenados en visuals, pero scenes se pushean en orden)
-        // scenes already pushed in order 0..n
-
         if (scenes.length > 0) {
-          emitProgress('rendering', 'Montando Reel con Remotion (audio nativo)...');
+          emitProgress('rendering', 'Montando Reel con Remotion (audio + subtítulos + SFX)...');
           const intermediateFiles = scenes.map(s => s.url);
           try {
-            const hasAnyDialog = scenes.some(s => s.role === 'talking' || s.hasNativeAudio);
+            const hasAnyVoice = scenes.some(s => s.role === 'talking' || s.hasNativeAudio || Boolean(s.voiceOverUrl));
             const planMood = remotionPlan?.mood || null;
             const mood = bgmService.pickMoodFromScenes(scenes, planMood);
             const track = await bgmService.ensureTrack(mood);
-            const localServer = `http://localhost:${process.env.PORT || 3001}`;
             const bgmUrl = track.absolutePath
-              ? bgmService.toPublicUrl(track.absolutePath, localServer)
+              ? bgmService.toPublicUrl(track.absolutePath, localBase)
               : null;
-            // Duck BGM fuerte si hay diálogo nativo
-            const bgmVolume = bgmService.resolveVolume({ hasNativeDialog: hasAnyDialog });
+            const bgmVolume = bgmService.resolveVolume({ hasNativeDialog: hasAnyVoice });
+            const sfxUrls = typeof sfxService.getSfxUrls === 'function'
+              ? sfxService.getSfxUrls(process.env.PORT || 3001)
+              : null;
 
             if (bgmUrl) {
-              console.log(`[Remotion] 🎵 BGM mood=${track.mood} vol=${bgmVolume} (ducked=${hasAnyDialog})`);
+              console.log(`[Remotion] 🎵 BGM mood=${track.mood} vol=${bgmVolume} (ducked=${hasAnyVoice})`);
             }
 
             projectState.video = await videoService.renderSwarmReel(scenes, {
               bgmUrl,
-              bgmVolume
+              bgmVolume,
+              sfxUrls
             });
             requireMediaResult(projectState.video);
-            // Clips/imágenes de escena + character lock solo eran inputs del montaje final
             this._cleanupFiles([
               ...intermediateFiles,
+              ...tempExtraFiles,
               characterLockPath,
               projectState.characterLock
             ]);
@@ -699,7 +767,7 @@ Devuelve JSON:
             if (projectState.video) {
               projectState.video.bgm = track.fileName || null;
               projectState.video.mood = track.mood;
-              projectState.video.hasNativeDialog = hasAnyDialog;
+              projectState.video.hasNativeDialog = hasAnyVoice;
             }
           } catch (err) { console.error(`[Swarm] Error Remotion:`, err); throw err; }
         }
@@ -1247,10 +1315,15 @@ RULES: Keep spokenDialog exact if present. Respect CHARACTER LOCK and visualDire
     }
 
     const VALID_MOODS = ['epic', 'calm', 'urgent', 'playful', 'dark', 'inspiring', 'farm', 'news'];
-    const VALID_STYLES = ['cinematic', 'glitch', 'slide-up', 'zoom-reveal', 'split', 'typewriter', 'neon-glow', 'minimal-bar'];
+    const VALID_STYLES = [
+      'editorial-hook', 'data-stat', 'kinetic-editorial', 'lower-third-pro', 'cta-card',
+      'cinematic', 'slide-up', 'zoom-reveal', 'split', 'minimal-bar', 'glitch', 'typewriter', 'neon-glow'
+    ];
+    const DEFAULT_PRO_STYLES = ['editorial-hook', 'kinetic-editorial', 'data-stat', 'lower-third-pro', 'cta-card'];
     const GENERIC = /^(descubre|contenido|calidad|swarm|más info)/i;
+    const capped = raw.slice(0, 6);
 
-    return raw.slice(0, 6).map((s, i) => {
+    return capped.map((s, i) => {
       let dialog = (typeof s.spokenDialog === 'string' && s.spokenDialog.trim().length > 0) ? s.spokenDialog.trim() : null;
       if (dialog) {
         dialog = dialog.split(/\s+/).slice(0, 14).join(' ');
@@ -1259,14 +1332,28 @@ RULES: Keep spokenDialog exact if present. Respect CHARACTER LOCK and visualDire
       if (GENERIC.test(title)) {
         title = i === 0 ? 'EL DATO CLAVE' : `PUNTO ${i + 1}`;
       }
+      const statBadge = s.statBadge && typeof s.statBadge === 'object' && s.statBadge.value
+        ? {
+            value: String(s.statBadge.value).trim(),
+            label: s.statBadge.label ? String(s.statBadge.label).trim() : null,
+            trend: ['up', 'down', 'neutral'].includes(s.statBadge.trend) ? s.statBadge.trend : 'neutral',
+            compare: s.statBadge.compare ? String(s.statBadge.compare).trim() : null
+          }
+        : null;
+      const fallbackStyle = i === 0
+        ? 'editorial-hook'
+        : (i === capped.length - 1 ? 'cta-card' : DEFAULT_PRO_STYLES[i % DEFAULT_PRO_STYLES.length]);
       return {
         promptVisual: (typeof s.promptVisual === 'string' && s.promptVisual.length > 10) ? s.promptVisual : fallbackPrompt,
         spokenDialog: dialog,
-        voiceOver: (typeof s.voiceOver === 'string' && s.voiceOver.length > 0) ? s.voiceOver : null,
+        voiceOver: (typeof s.voiceOver === 'string' && s.voiceOver.trim().length > 0) ? s.voiceOver.trim() : null,
         title,
         subtitle: (typeof s.subtitle === 'string') ? s.subtitle : '',
-        mood: VALID_MOODS.includes(s.mood) ? s.mood : 'inspiring',
-        animationStyle: VALID_STYLES.includes(s.animationStyle) ? s.animationStyle : VALID_STYLES[i % VALID_STYLES.length],
+        brandTag: (typeof s.brandTag === 'string' && s.brandTag.trim().length > 0) ? s.brandTag.trim() : null,
+        statBadge,
+        ctaBadge: (typeof s.ctaBadge === 'string' && s.ctaBadge.trim().length > 0) ? s.ctaBadge.trim() : null,
+        mood: VALID_MOODS.includes(s.mood) ? s.mood : 'farm',
+        animationStyle: VALID_STYLES.includes(s.animationStyle) ? s.animationStyle : fallbackStyle,
         requiredAsset: s.requiredAsset || null,
       };
     });

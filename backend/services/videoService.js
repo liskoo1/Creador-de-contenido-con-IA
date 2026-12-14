@@ -112,6 +112,167 @@ class VideoService {
     throw error;
   }
 
+  _toLocalRemotionUrl(url) {
+    if (typeof url !== 'string' || !url.trim()) return url;
+    const port = process.env.PORT || 3001;
+    const localBase = `http://localhost:${port}`;
+    for (const prefix of ['/output/', '/audio/', '/bgm/', '/sfx/', '/assets/']) {
+      if (url.includes(prefix)) {
+        return `${localBase}${url.slice(url.indexOf(prefix))}`;
+      }
+    }
+    if (url.startsWith('/')) return `${localBase}${url}`;
+    return url;
+  }
+
+  _resolveOutputAbsPath(urlOrPath) {
+    if (!urlOrPath || typeof urlOrPath !== 'string') return null;
+    if (fs.existsSync(urlOrPath)) return urlOrPath;
+    try {
+      let pathname = urlOrPath;
+      if (urlOrPath.startsWith('http')) pathname = new URL(urlOrPath).pathname;
+      if (pathname.includes('/output/')) {
+        const rel = pathname.slice(pathname.indexOf('/output/') + '/output/'.length);
+        return path.resolve(__dirname, '../output', rel);
+      }
+      if (pathname.includes('/audio/')) {
+        const rel = pathname.slice(pathname.indexOf('/audio/') + '/audio/'.length);
+        return path.resolve(__dirname, '../data/audio', rel);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /**
+   * Obtiene la duración en segundos de un archivo multimedia usando FFmpeg.
+   */
+  async probeDurationSec(filePathOrUrl) {
+    const { execFile } = require('child_process');
+    const abs = this._resolveOutputAbsPath(filePathOrUrl);
+    if (!abs || !fs.existsSync(abs)) return null;
+    const ff = resolveFfmpeg();
+    return new Promise((resolve) => {
+      execFile(ff.bin, ['-i', abs], { timeout: 15000, cwd: ff.cwd }, (_err, _stdout, stderr) => {
+        const text = String(stderr || '');
+        const match = text.match(/Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/);
+        if (!match) return resolve(null);
+        const secs = parseInt(match[1], 10) * 3600 + parseInt(match[2], 10) * 60 + parseFloat(match[3]);
+        resolve(Number.isFinite(secs) && secs > 0 ? +secs.toFixed(2) : null);
+      });
+    });
+  }
+
+  /**
+   * Detecta y recorta aire muerto inicial (silencio >= 0.25s hasta 1.2s) en clips de vídeo IA
+   * para que el frame 0 arranque con voz/acción inmediata y reduzca el skip_rate.
+   */
+  async trimLeadingSilence(clipPathOrUrl, options = {}) {
+    const { execFile } = require('child_process');
+    const { promisify } = require('util');
+    const execFileAsync = promisify(execFile);
+
+    const maxTrimSec = typeof options.maxTrimSec === 'number' ? options.maxTrimSec : 1.2;
+    const minSilenceSec = typeof options.minSilenceSec === 'number' ? options.minSilenceSec : 0.25;
+    const thresholdDb = typeof options.thresholdDb === 'number' ? options.thresholdDb : -38;
+
+    const abs = this._resolveOutputAbsPath(clipPathOrUrl);
+    if (!abs || !fs.existsSync(abs)) return { trimmed: false, path: abs, trimSec: 0 };
+
+    const ff = resolveFfmpeg();
+    try {
+      let stderrText = '';
+      try {
+        const res = await execFileAsync(ff.bin, [
+          '-i', abs,
+          '-af', `silencedetect=n=${thresholdDb}dB:d=${minSilenceSec}`,
+          '-f', 'null', '-'
+        ], { timeout: 25000, cwd: ff.cwd });
+        stderrText = String(res.stderr || '');
+      } catch (e) {
+        stderrText = String(e.stderr || '');
+      }
+
+      // Buscar si el silencio empieza al inicio del clip (<= 0.08s)
+      const startMatch = stderrText.match(/silence_start:\s*([0-9.]+)/);
+      const endMatch = stderrText.match(/silence_end:\s*([0-9.]+)/);
+      if (!startMatch || !endMatch) return { trimmed: false, path: abs, trimSec: 0 };
+
+      const silenceStart = parseFloat(startMatch[1]);
+      const silenceEnd = parseFloat(endMatch[1]);
+      if (silenceStart > 0.08 || !Number.isFinite(silenceEnd)) {
+        return { trimmed: false, path: abs, trimSec: 0 };
+      }
+
+      const trimSec = +(Math.min(maxTrimSec, silenceEnd - 0.06)).toFixed(2);
+      if (trimSec < 0.2) return { trimmed: false, path: abs, trimSec: 0 };
+
+      const dir = path.dirname(abs);
+      const ext = path.extname(abs) || '.mp4';
+      const base = path.basename(abs, ext);
+      const outPath = path.join(dir, `${base}_trimmed${ext}`);
+
+      await execFileAsync(ff.bin, [
+        '-y',
+        '-ss', String(trimSec),
+        '-i', abs,
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20',
+        '-c:a', 'aac', '-b:a', '192k',
+        '-movflags', '+faststart',
+        outPath
+      ], { timeout: 45000, cwd: ff.cwd });
+
+      if (fs.existsSync(outPath) && fs.statSync(outPath).size > 10000) {
+        console.log(`[VideoEngine] ✂️ Recortados ${trimSec}s de silencio inicial en ${path.basename(abs)}`);
+        const outUrl = `/output/${path.relative(path.resolve(__dirname, '../output'), outPath).replace(/\\/g, '/')}`;
+        return { trimmed: true, path: outPath, url: outUrl, trimSec };
+      }
+      return { trimmed: false, path: abs, trimSec: 0 };
+    } catch (e) {
+      console.warn(`[VideoEngine] trimLeadingSilence omitido (${e.message})`);
+      return { trimmed: false, path: abs, trimSec: 0 };
+    }
+  }
+
+  /**
+   * Masterización ligera de audio con FFmpeg (loudnorm -14 LUFS + faststart) sin recodificar vídeo (-c:v copy).
+   * Tarda <1s y deja el volumen a estándar broadcast de Instagram Reels. Fail-open si no hay pista de audio.
+   */
+  async masterVideoAudio(videoPath) {
+    const { execFile } = require('child_process');
+    const { promisify } = require('util');
+    const execFileAsync = promisify(execFile);
+
+    if (!videoPath || !fs.existsSync(videoPath)) return false;
+    // Ignorar ficheros de prueba diminutos (mocks de tests)
+    if (fs.statSync(videoPath).size < 2048) return false;
+
+    const ff = resolveFfmpeg();
+    const tmpPath = `${videoPath}.mastered.mp4`;
+    try {
+      await execFileAsync(ff.bin, [
+        '-y',
+        '-i', videoPath,
+        '-c:v', 'copy',
+        '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11',
+        '-c:a', 'aac', '-b:a', '192k',
+        '-movflags', '+faststart',
+        tmpPath
+      ], { timeout: 60000, cwd: ff.cwd });
+
+      if (fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 2048) {
+        fs.renameSync(tmpPath, videoPath);
+        console.log(`[VideoEngine] 🎚️ Audio masterizado a -14 LUFS (+faststart): ${path.basename(videoPath)}`);
+        return true;
+      }
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      return false;
+    } catch (e) {
+      try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch (_) {}
+      console.warn(`[VideoEngine] Masterización loudnorm omitida (${e.message.split('\n')[0]})`);
+      return false;
+    }
+  }
+
   /**
    * Une varios clips de vídeo en uno solo.
    */
@@ -168,7 +329,7 @@ class VideoService {
       
       const sanitizedScenes = validScenes
         .map(s => ({
-          url: s.url,
+          url: this._toLocalRemotionUrl(s.url),
           title: s.title || '',
           subtitle: s.subtitle || '',
           animationStyle: s.animationStyle || null,
@@ -176,18 +337,30 @@ class VideoService {
           spokenDialog: s.spokenDialog || null,
           hasNativeAudio: s.hasNativeAudio === true,
           role: s.role === 'talking' ? 'talking' : (s.role === 'broll' ? 'broll' : (s.spokenDialog ? 'talking' : 'broll')),
+          durationFrames: Number.isFinite(s.durationFrames) && s.durationFrames >= 45 ? Math.round(s.durationFrames) : null,
+          voiceOverUrl: s.voiceOverUrl ? this._toLocalRemotionUrl(s.voiceOverUrl) : null,
+          captions: Array.isArray(s.captions) ? s.captions : [],
+          statBadge: s.statBadge && typeof s.statBadge === 'object' ? s.statBadge : null,
+          ctaBadge: s.ctaBadge || null,
+          brandTag: s.brandTag || null,
         }));
 
       if (sanitizedScenes.length === 0) {
         throw new Error('Ninguna escena tiene URL válida tras sanitización.');
       }
 
-      const props = { scenes: sanitizedScenes, bgmUrl, bgmVolume };
+      const sfxUrls = options.sfxUrls || null;
+      const props = {
+        scenes: sanitizedScenes,
+        bgmUrl: bgmUrl ? this._toLocalRemotionUrl(bgmUrl) : null,
+        bgmVolume,
+        sfxUrls
+      };
       const propsPath = path.join(require('os').tmpdir(), `remotion_swarm_props_${timestamp}.json`);
       fs.writeFileSync(propsPath, JSON.stringify(props));
 
-      console.log(`[VideoEngine] 🎬 Renderizando SwarmReel (${validScenes.length} escenas)${bgmUrl ? ' + BGM' : ''}...`);
-      console.log(`[VideoEngine] Props: ${JSON.stringify(validScenes.map(s => ({ url: s.url?.substring(0, 60), title: s.title })))}`);
+      console.log(`[VideoEngine] 🎬 Renderizando SwarmReel (${validScenes.length} escenas)${bgmUrl ? ' + BGM' : ''}${sfxUrls ? ' + SFX' : ''}...`);
+      console.log(`[VideoEngine] Props: ${JSON.stringify(sanitizedScenes.map(s => ({ url: s.url?.substring(0, 60), title: s.title, frames: s.durationFrames, hasVO: Boolean(s.voiceOverUrl) })))}`);
       const startTime = Date.now();
       
       const cmd = `npx remotion render src/index.ts SwarmReel "${outputPath}" --props="${propsPath}" --log=error`;
@@ -212,7 +385,9 @@ class VideoService {
         try { this._assertRenderOutput(outputPath); } catch (outputError) { reject(outputError); return; }
         console.log(`[VideoEngine] ✅ SwarmReel completado en ${elapsed}s: ${outputFilename}`);
         if (stdout) console.log(`[VideoEngine] STDOUT (últimas 300 chars):\n${stdout.slice(-300)}`);
-        this.extractVideoThumbnail(outputPath)
+        this.masterVideoAudio(outputPath)
+          .catch(() => false)
+          .then(() => this.extractVideoThumbnail(outputPath))
           .then((thumb) => {
             resolve({
               url: `/output/${outputFilename}`,
@@ -365,7 +540,9 @@ class VideoService {
 
         try { this._assertRenderOutput(outputPath); } catch (outputError) { reject(outputError); return; }
         console.log(`[VideoEngine] ✅ Audio Reel completado en ${elapsed}s: ${outputFilename}`);
-        this.extractVideoThumbnail(outputPath)
+        this.masterVideoAudio(outputPath)
+          .catch(() => false)
+          .then(() => this.extractVideoThumbnail(outputPath))
           .then((thumb) => resolve({ url: `/output/${outputFilename}`, thumbnail: thumb?.url || null }))
           .catch(() => resolve({ url: `/output/${outputFilename}`, thumbnail: null }));
       });

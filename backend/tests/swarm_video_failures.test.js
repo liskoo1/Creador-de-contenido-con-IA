@@ -43,7 +43,9 @@ function fixture({ failed = [], invalid = {}, emptyPlan = false, renderError, re
     '../services/productContextService': { getMetadata: () => ({}), getAsPromptSection: () => '' },
     '../services/geminiService': { transcribeAndSegmentAudio: async () => audioData },
     '../services/videoService': renderer,
-    '../services/bgmService': { pickMoodFromScenes: () => 'calm', ensureTrack: async () => ({}), resolveVolume: () => 0.2 }
+    '../services/bgmService': { pickMoodFromScenes: () => 'calm', ensureTrack: async () => ({}), resolveVolume: () => 0.2 },
+    '../services/ttsService': { synthesizeSceneNarration: async () => null, buildApproximateCaptions: () => [] },
+    '../services/sfxService': { getSfxUrls: () => null }
   });
   orchestrator.executeWithReview = async () => ({ instagram: { copy: 'Prueba.' } });
   orchestrator._generateVisualDirective = async () => ({});
