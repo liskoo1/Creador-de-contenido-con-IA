@@ -26,6 +26,7 @@ function apiHarness(workflow) {
     './services/workflowResultService': { assertWorkflowResult },
     './routes/instagram': () => noop,
     './routes/businessContext': noop,
+    './mcp/router': { createMcpRouter: () => ({ router: noop }) },
   };
   for (const name of ['geminiService', 'botStateService', 'publishingService', 'agroDataService',
     'agroImageService', 'productContextService', 'experimentService']) stubs[`./services/${name}`] = {};

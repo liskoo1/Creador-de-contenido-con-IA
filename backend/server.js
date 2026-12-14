@@ -59,6 +59,11 @@ const PORT = process.env.PORT || 3001;
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+// Servidor MCP remoto (Streamable HTTP + OAuth 2.0 / Bearer) para Meta Muse
+const { createMcpRouter } = require('./mcp/router');
+const { router: mcpRouter } = createMcpRouter();
+app.use(mcpRouter);
+
 app.use('/api/instagram', require('./routes/instagram')({
   generateText: (prompt) => geminiService.generateText(prompt, process.env.GEMINI_TEXT_MODEL || 'gemini-2.5-flash'),
   getProductContext: () => productContextService.getAsPromptSection()
