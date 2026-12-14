@@ -136,4 +136,17 @@ describe('VIDEO-UPGRADE-001: Calidad Pro HelpMeAgro (SFX, Edge-TTS, FFmpeg, Remo
     assert.match(swarmSrc, /sfxUrls/);
     assert.match(rootSrc, /calculateTotalSwarmFrames/);
   });
+
+  test('7) bgmService.ensureTrack siempre devuelve cama musical válida (fallback integrado sin MP3 externos)', async () => {
+    const prevKey = process.env.FREESOUND_API_KEY;
+    try {
+      delete process.env.FREESOUND_API_KEY;
+      const track = await bgmService.ensureTrack('farm');
+      assert.ok(track.absolutePath && fs.existsSync(track.absolutePath), 'Debe resolver un archivo de audio existente');
+      assert.ok(fs.statSync(track.absolutePath).size > 10000, 'La pista BGM debe tener contenido de audio');
+    } finally {
+      if (prevKey === undefined) delete process.env.FREESOUND_API_KEY;
+      else process.env.FREESOUND_API_KEY = prevKey;
+    }
+  });
 });

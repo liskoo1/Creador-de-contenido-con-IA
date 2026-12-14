@@ -92,8 +92,74 @@ class BgmService {
   }
 
   /**
+   * Genera una cama musical ambiental cálida (WAV 22.05kHz mono, 28s, libre de derechos)
+   * cuando no hay MP3 propios ni FREESOUND_API_KEY, para que ningún Reel quede mudo.
+   */
+  _ensureBuiltinAmbientBed(mood) {
+    this._ensureDir();
+    const preset = ['urgent', 'epic', 'dark'].includes(mood) ? 'pulse' : 'warm';
+    const fileName = `builtin-${preset}.wav`;
+    const dest = path.join(BGM_DIR, fileName);
+
+    if (!fs.existsSync(dest) || fs.statSync(dest).size < 10000) {
+      const sampleRate = 22050;
+      const durationSec = 28;
+      const numSamples = sampleRate * durationSec;
+      const dataSize = numSamples * 2;
+      const buf = Buffer.alloc(44 + dataSize);
+
+      buf.write('RIFF', 0);
+      buf.writeUInt32LE(36 + dataSize, 4);
+      buf.write('WAVE', 8);
+      buf.write('fmt ', 12);
+      buf.writeUInt32LE(16, 16);
+      buf.writeUInt16LE(1, 20);
+      buf.writeUInt16LE(1, 22);
+      buf.writeUInt32LE(sampleRate, 24);
+      buf.writeUInt32LE(sampleRate * 2, 28);
+      buf.writeUInt16LE(2, 32);
+      buf.writeUInt16LE(16, 34);
+      buf.write('data', 36);
+      buf.writeUInt32LE(dataSize, 40);
+
+      // Progresión de acordes cálida (C - G - Am - F) o pulso editorial suave (Dm - Bb - F - C)
+      const chords = preset === 'pulse'
+        ? [[146.83, 220.0, 293.66, 349.23], [116.54, 174.61, 233.08, 293.66], [174.61, 220.0, 261.63, 349.23], [130.81, 196.0, 261.63, 329.63]]
+        : [[130.81, 196.0, 261.63, 329.63], [196.0, 246.94, 293.66, 392.0], [110.0, 164.81, 220.0, 261.63], [174.61, 220.0, 261.63, 349.23]];
+
+      const chordLen = 3.5; // segundos por acorde
+      const beatFreq = preset === 'pulse' ? 2.0 : 1.0;
+
+      for (let i = 0; i < numSamples; i++) {
+        const t = i / sampleRate;
+        const chordIdx = Math.floor(t / chordLen) % chords.length;
+        const localT = t % chordLen;
+        // Envolvente suave en cambios de acorde
+        const chordEnv = Math.min(1, localT / 0.25) * Math.min(1, (chordLen - localT) / 0.25);
+        const masterEnv = Math.min(1, t / 0.8) * Math.min(1, (durationSec - t) / 1.2);
+        const pulse = 0.78 + 0.22 * Math.sin(2 * Math.PI * beatFreq * t);
+        const notes = chords[chordIdx];
+
+        let s = 0;
+        for (let k = 0; k < notes.length; k++) {
+          const weight = k === 0 ? 0.35 : 0.22;
+          s += Math.sin(2 * Math.PI * notes[k] * t) * weight;
+          // 2º armónico muy suave para calidez tipo piano eléctrico/pad
+          s += Math.sin(2 * Math.PI * notes[k] * 2 * t) * (weight * 0.14);
+        }
+        const val = Math.max(-0.9, Math.min(0.9, s * chordEnv * masterEnv * pulse * 0.34));
+        buf.writeInt16LE(Math.round(val * 32767), 44 + i * 2);
+      }
+      fs.writeFileSync(dest, buf);
+      console.log(`[BGM] 🎹 Cama musical ambiental integrada generada: ${fileName}`);
+    }
+
+    return { mood, absolutePath: dest, fileName, source: 'builtin' };
+  }
+
+  /**
    * Intenta Freesound si hay API key y no hay archivo local.
-   * Descarga un preview corto al mood correspondiente.
+   * Si no hay MP3 local ni Freesound, genera una cama musical integrada libre de derechos.
    */
   async ensureTrack(moodInput) {
     let resolved = this.resolveLocalTrack(moodInput);
@@ -101,8 +167,7 @@ class BgmService {
 
     const apiKey = (process.env.FREESOUND_API_KEY || '').trim();
     if (!apiKey) {
-      console.warn(`[BGM] Sin track local para mood="${resolved.mood}" y sin FREESOUND_API_KEY. Reel sin música.`);
-      return resolved;
+      return this._ensureBuiltinAmbientBed(resolved.mood);
     }
 
     try {
@@ -113,8 +178,8 @@ class BgmService {
       const searchData = await searchRes.json();
       const hit = (searchData.results || []).find(r => r.previews?.['preview-hq-mp3'] || r.previews?.['preview-lq-mp3']);
       if (!hit) {
-        console.warn(`[BGM] Freesound no devolvió previews para "${mood}".`);
-        return resolved;
+        console.warn(`[BGM] Freesound no devolvió previews para "${mood}". Usando cama musical integrada.`);
+        return this._ensureBuiltinAmbientBed(mood);
       }
 
       const previewUrl = hit.previews['preview-hq-mp3'] || hit.previews['preview-lq-mp3'];
@@ -133,8 +198,8 @@ class BgmService {
       console.log(`\x1b[32m[BGM] ✅ Descargado de Freesound: ${fileName} (${hit.license || 'license n/a'})\x1b[0m`);
       return { mood, absolutePath: dest, fileName, source: 'freesound', attribution: hit.name };
     } catch (e) {
-      console.warn(`[BGM] Freesound falló: ${e.message}`);
-      return resolved;
+      console.warn(`[BGM] Freesound falló (${e.message}). Usando cama musical integrada.`);
+      return this._ensureBuiltinAmbientBed(resolved.mood);
     }
   }
 
