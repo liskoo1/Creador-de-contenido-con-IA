@@ -163,6 +163,20 @@ class McpAuthManager {
     return { valid: false };
   }
 
+  extractToken(req) {
+    const authHeader = String(req.headers.authorization || '').trim();
+    if (authHeader) {
+      const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+      if (bearerMatch) return bearerMatch[1].trim();
+      if (!authHeader.includes(' ')) return authHeader;
+    }
+    const apiKeyHeader = req.headers['x-api-key'] || req.headers['api-key'] || req.headers['x-mcp-api-key'] || '';
+    if (typeof apiKeyHeader === 'string' && apiKeyHeader.trim()) {
+      return apiKeyHeader.trim();
+    }
+    return '';
+  }
+
   requireMcpAuth() {
     return (req, res, next) => {
       if (!this.isConfigured()) {
@@ -180,13 +194,12 @@ class McpAuthManager {
         });
       }
 
-      const authHeader = String(req.headers.authorization || '');
-      const match = authHeader.match(/^Bearer\s+(.+)$/i);
-      const token = match ? match[1].trim() : '';
+      const token = this.extractToken(req);
       const verified = this.verifyBearerToken(token);
 
       if (!verified.valid) {
         this._recordFailure(ip);
+        console.warn(`[MCP-Auth] 401 ${req.method} ${req.path} ip=${ip} headers=[${Object.keys(req.headers || {}).join(',')}] hasToken=${Boolean(token)}`);
         const issuer = this.getIssuer(req);
         res.setHeader(
           'WWW-Authenticate',
@@ -194,7 +207,7 @@ class McpAuthManager {
         );
         return res.status(401).json({
           error: 'unauthorized',
-          message: 'Se requiere autenticación OAuth 2.0 o Bearer Token válido.'
+          message: 'Se requiere autenticación OAuth 2.0 o Bearer/API Key válido.'
         });
       }
 

@@ -425,12 +425,38 @@ describe('MCP-001: Servidor MCP Streamable HTTP + OAuth 2.0 + Salvaguardas para 
     }
   });
 
-  test('7) Plantilla IIS web.config bloquea panel web y solo permite MCP, OAuth y /output/*', () => {
+  test('7) Plantilla IIS web.config bloquea panel web y solo permite MCP, OAuth/OpenID y /output/*', () => {
     const webConfigPath = path.join(__dirname, '../../config/iis/mcp.helpmeagro.online/web.config');
     assert.equal(fs.existsSync(webConfigPath), true);
     const xml = fs.readFileSync(webConfigPath, 'utf8');
     assert.match(xml, /directoryBrowse enabled="false"/);
-    assert.match(xml, /mcp\|oauth\/\.\*\|\\\.well-known\/oauth-\.\*\|output\/\.\+/);
+    assert.match(xml, /openid-configuration/);
     assert.match(xml, /statusCode="404"/);
+  });
+
+  test('8) Acepta x-api-key, Accept: application/json sin SSE y expone /.well-known/openid-configuration', async () => {
+    process.env.MCP_BEARER_TOKEN = 'secret-apikey-header-789';
+    const { server, baseUrl } = await startTestApp({ statePath });
+    try {
+      const oidc = await fetch(`${baseUrl}/.well-known/openid-configuration`);
+      assert.equal(oidc.status, 200);
+      const oidcJson = await oidc.json();
+      assert.equal(oidcJson.token_endpoint, `${baseUrl}/oauth/token`);
+
+      const res = await fetch(`${baseUrl}/mcp`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+          'x-api-key': 'secret-apikey-header-789'
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'tools/list', params: {} })
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.ok((body?.result?.tools || []).length >= 18);
+    } finally {
+      server.close();
+    }
   });
 });

@@ -22,6 +22,9 @@ function createMcpRouter(options = {}) {
   router.get('/.well-known/oauth-authorization-server', (req, res) => {
     res.json(authManager.getAuthorizationServerMetadata(req));
   });
+  router.get('/.well-known/openid-configuration', (req, res) => {
+    res.json(authManager.getAuthorizationServerMetadata(req));
+  });
 
   // 2. Endpoints OAuth 2.0 (DCR + Authorization Code con PKCE + Token)
   router.post('/oauth/register', (req, res) => authManager.handleRegisterClient(req, res));
@@ -33,9 +36,17 @@ function createMcpRouter(options = {}) {
   const requireAuth = authManager.requireMcpAuth();
 
   router.post('/mcp', requireAuth, async (req, res) => {
+    // Algunos clientes cloud (como Meta Muse al validar API Key) envían solo Accept: application/json o */*.
+    // Normalizamos Accept cuando enableJsonResponse está activo para evitar 406 innecesarios del SDK.
+    const rawAccept = String(req.headers.accept || '');
+    if (!rawAccept.includes('text/event-stream')) {
+      req.headers.accept = rawAccept ? `${rawAccept}, text/event-stream` : 'application/json, text/event-stream';
+    }
+
     const server = createMcpServer(deps);
     const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined // Stateless: resiliente a múltiples workers cloud (Meta Muse) y reinicios
+      sessionIdGenerator: undefined, // Stateless: resiliente a múltiples workers cloud (Meta Muse) y reinicios
+      enableJsonResponse: true
     });
 
     res.on('close', () => {
