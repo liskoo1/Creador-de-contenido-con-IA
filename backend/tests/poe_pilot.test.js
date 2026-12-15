@@ -8,7 +8,7 @@ const poeService = require('../services/poeService');
 const { PoeService } = poeService;
 const catalogSnapshot = require('../../docs/workspace/evidence/POE-CATALOG-2026-12-11.json');
 const nanoBanana21Descriptor = {
-  id: 'nano-banana-2.1',
+  id: 'nano-banana-3',
   object: 'model',
   architecture: {
     input_modalities: ['text', 'image'],
@@ -59,11 +59,11 @@ describe('POE-001: Piloto de Contrato y Validación de Poe API', () => {
       assert.ok(aspectParam.schema.enum.includes('9:16'), 'Debe soportar 9:16');
     });
 
-    test('c) nano-banana-2.1 está presente y cuenta con especificación de imagen 1K / 9:16', async () => {
-      const result = await capturedVideoCatalog.getModelDescriptor('nano-banana-2.1');
-      assert.ok(result.success, 'nano-banana-2.1 debe existir en el catálogo');
+    test('c) nano-banana-3 está presente y cuenta con especificación de imagen 1K / 9:16', async () => {
+      const result = await capturedVideoCatalog.getModelDescriptor('nano-banana-3');
+      assert.ok(result.success, 'nano-banana-3 debe existir en el catálogo');
       const model = result.model;
-      assert.equal(model.id, 'nano-banana-2.1');
+      assert.equal(model.id, 'nano-banana-3');
       assert.ok(model.architecture.output_modalities.includes('image'));
 
       const paramNames = (model.parameters || []).map(p => p.name);
@@ -383,7 +383,7 @@ describe('POE-001: Piloto de Contrato y Validación de Poe API', () => {
 
       assert.equal(result.success, true);
       assert.equal(result.mock, true);
-      assert.equal(result.model, 'nano-banana-2.1');
+      assert.equal(result.model, 'nano-banana-3');
       assert.equal(result.aspectRatio, '9:16');
       assert.equal(result.imageSize, '1K');
       assert.ok(result.path && fs.existsSync(result.path));

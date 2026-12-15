@@ -8,7 +8,7 @@ if (!fs.existsSync(OUTPUT_POE_DIR)) {
 }
 
 // Modelos por defecto validados en el catálogo oficial de Poe
-const DEFAULT_IMAGE_MODEL = 'nano-banana-2.1';
+const DEFAULT_IMAGE_MODEL = 'nano-banana-3';
 const DEFAULT_VIDEO_MODEL = 'gemini-omni-1.2-flash';
 
 // Reserva preventiva de puntos para evitar gastar sin saldo suficiente
@@ -35,7 +35,7 @@ class PoeService {
     this.apiKey = options.apiKey || process.env.POE_API_KEY || '';
     this.fetch = options.fetch || ((...args) => fetch(...args));
     this.apiBase = (options.apiBase || process.env.POE_API_BASE || 'https://api.poe.com').trim().replace(/\/+$/, '').replace(/\/v1$/i, '');
-    this.defaultImageModel = options.defaultImageModel || DEFAULT_IMAGE_MODEL;
+    this.defaultImageModel = options.defaultImageModel || (process.env.POE_IMAGE_MODEL && process.env.POE_IMAGE_MODEL.trim()) || DEFAULT_IMAGE_MODEL;
     const videoModel = Object.hasOwn(options, 'defaultVideoModel') ? options.defaultVideoModel :
       (process.env.POE_VIDEO_MODEL !== undefined ? process.env.POE_VIDEO_MODEL : DEFAULT_VIDEO_MODEL);
     this.defaultVideoModel = typeof videoModel === 'string' ? videoModel.trim() : null;
